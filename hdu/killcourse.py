@@ -6,8 +6,9 @@ KillCourse 可直接导入的配置：
 
 - course：键为教学班名称（如 "(2026-2027-1)-A0100591-01"），
   值为 "1"（选课）/ "0"（退课），KillCourse 按写入顺序依次执行。
-  本地已选课程写 "1"；教务已选但本地未选的课程写 "0"（先退后选，
-  方便换课时腾出学分/容量）。
+  补选（本地已选、教务未选）且与当前课表不冲突的课程写 "1"；退选
+  （教务已选、本地未选）写 "0"；先写退课再写选课，方便换课时先腾出
+  学分/容量。
 - 学年学期前缀不匹配的课程会被跳过，否则 KillCourse 校验会拒绝整份配置。
 - KillCourse 独有项（UA、开始时间、蹲课、邮件通知）取自 config.json 的
   killcourse 分区；UA 默认为空，由 KillCourse 自行生成。
@@ -109,26 +110,45 @@ def _export_start_time(value):
     return parsed.strftime("%Y-%m-%d %H:%M:%S")
 
 
-def build_course_actions(selected_courses, jiaowu_courses, xuenian, xueqi):
+def build_course_actions(selected_courses, jiaowu_courses, xuenian, xueqi,
+                         conflict_keys=None):
     """构造 KillCourse 的 course 映射。
 
-    selected_courses：本地已选课程（list[dict]）-> "1"
-    jiaowu_courses：  教务已选课程（list[dict]），其中本地未选的 -> "0"
-    返回 (有序 dict, 跳过的课程数)；先写退课，再写选课。
+    selected_courses：本地已选课程；其中教务未选的「补选」-> "1"
+    jiaowu_courses：  教务已选课程；其中本地未选的「退选」-> "0"
+    conflict_keys：   与当前课表存在时间冲突的课程 key 集合；冲突补选跳过
+    返回 (有序 dict, 学期不匹配跳过数, 冲突跳过数)；先写退课，再写选课。
     """
     prefix = _term_prefix(xuenian, xueqi)
+    conflicts = {_text(key) for key in (conflict_keys or ()) if _text(key)}
 
     selected_keys = set()
-    select_keys = []
-    skipped = 0
     for course in selected_courses or []:
         key = _course_key(course)
-        if not key:
+        if key:
+            selected_keys.add(key)
+    jiaowu_keys = set()
+    for course in jiaowu_courses or []:
+        key = _course_key(course)
+        if key:
+            jiaowu_keys.add(key)
+
+    select_keys = []
+    skipped = 0
+    conflict = 0
+    for course in selected_courses or []:
+        key = _course_key(course)
+        if not key or key in jiaowu_keys:
+            # 教务已有：无需选课动作
             continue
-        selected_keys.add(key)
         if not key.startswith(prefix):
             skipped += 1
-            logger.warning("导出 KillCourse 配置：跳过学年学期不匹配的已选课程 %s",
+            logger.warning("导出 KillCourse 配置：跳过学年学期不匹配的补选课程 %s",
+                           key)
+            continue
+        if key in conflicts:
+            conflict += 1
+            logger.warning("导出 KillCourse 配置：跳过存在时间冲突的补选课程 %s",
                            key)
             continue
         select_keys.append(key)
@@ -150,22 +170,23 @@ def build_course_actions(selected_courses, jiaowu_courses, xuenian, xueqi):
         actions[key] = "0"
     for key in select_keys:
         actions[key] = "1"
-    return actions, skipped
+    return actions, skipped, conflict
 
 
-def build_config(app_config, selected_courses, jiaowu_courses=None):
+def build_config(app_config, selected_courses, jiaowu_courses=None,
+                 conflict_keys=None):
     """把 shiori 配置 + 选课状态转换为 KillCourse config。
 
     返回 (config_dict, stats)。stats 含 select / drop / skipped /
-    account_ready，供 UI 在导出前提示用户。
+    conflict / account_ready，供 UI 在导出前提示用户。
     学年/学期非法时抛 KillCourseExportError。
     """
     hdu = app_config.hdu or {}
     killcourse = getattr(app_config, "killcourse", None) or {}
     xuenian = _text(hdu.get("xuenian"))
     xueqi = _text(hdu.get("xueqi"))
-    actions, skipped = build_course_actions(
-        selected_courses, jiaowu_courses, xuenian, xueqi)
+    actions, skipped, conflict = build_course_actions(
+        selected_courses, jiaowu_courses, xuenian, xueqi, conflict_keys)
 
     newjw = hdu.get("newjw") or {}
     cas = hdu.get("cas") or {}
@@ -228,6 +249,7 @@ def build_config(app_config, selected_courses, jiaowu_courses=None):
         "select": sum(1 for v in actions.values() if v == "1"),
         "drop": sum(1 for v in actions.values() if v == "0"),
         "skipped": skipped,
+        "conflict": conflict,
         "account_ready": newjw_ready or cas_ready,
     }
     return config, stats

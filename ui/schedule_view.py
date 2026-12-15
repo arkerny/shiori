@@ -889,20 +889,34 @@ class ScheduleView(QWidget):
 
         导出前先弹“请勿分享”提醒（文件按要求为明文），再选择保存位置。
         """
+        conflict_keys = set()
+        for desc in self._build_conflict_report():
+            for course in desc.get("courses", []):
+                key = str(course.get("jxbmc") or "").strip()
+                if key:
+                    conflict_keys.add(key)
         try:
             data, stats = build_config(
-                self._config, self._courses, self._jiaowu_courses())
+                self._config, self._courses, self._jiaowu_courses(),
+                conflict_keys)
         except KillCourseExportError as e:
             QMessageBox.warning(self, "无法导出 KillCourse 配置", str(e))
             return
         if not stats["select"] and not stats["drop"]:
+            reasons = []
+            if stats["conflict"]:
+                reasons.append(
+                    f"{stats['conflict']} 门补选课程存在时间冲突")
             if stats["skipped"]:
-                detail = (f"有 {stats['skipped']} 门课程的教学班名称与当前学年学期"
-                          "不匹配，无法写入。\n"
-                          "请确认设置中的学年学期与已选课程是否一致。")
+                reasons.append(
+                    f"{stats['skipped']} 门课程学年学期不匹配")
+            if reasons:
+                detail = ("没有可导出的补选 / 退选课程：\n"
+                          + "；".join(reasons) + "。\n请调整后重试。")
             else:
-                detail = ("当前没有已选课程，教务系统也没有可退选的课程。\n"
-                          "请先在课程列表中勾选课程，或更新个人课表后重试。")
+                detail = ("当前没有待补选 / 待退选的课程。\n"
+                          "补选指本地已选、教务未选；"
+                          "退选指教务已选、本地未选。")
             QMessageBox.information(
                 self, "没有可导出的课程", detail)
             return
@@ -911,6 +925,9 @@ class ScheduleView(QWidget):
         if not stats["account_ready"]:
             notes.append(
                 "注意：当前没有完整的教务系统账号，导出的配置无法直接使用。")
+        if stats["conflict"]:
+            notes.append(
+                f"已跳过 {stats['conflict']} 门存在时间冲突的补选课程。")
         if stats["skipped"]:
             notes.append(f"已跳过 {stats['skipped']} 门学年学期不匹配的课程。")
         extra = ("\n" + "\n".join(notes) + "\n") if notes else ""
@@ -920,8 +937,8 @@ class ScheduleView(QWidget):
         box.setWindowTitle("请勿分享此配置文件")
         box.setText("即将导出 KillCourse 配置（明文，请勿分享）")
         box.setInformativeText(
-            f"将写入 {stats['select']} 门已选课程（值为 1）和 "
-            f"{stats['drop']} 门教务已选但本地未选的课程（值为 0）。\n"
+            f"将写入 {stats['select']} 门补选课程（值为 1）和 "
+            f"{stats['drop']} 门退选课程（值为 0）。\n"
             f"{extra}\n"
             "文件中的账号、密码、Cookie 与 SMTP 授权码以明文保存，"
             "任何拿到它的人都能登录你的账号。\n"
