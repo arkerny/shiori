@@ -472,8 +472,12 @@ class CourseView(QWidget):
             self._persist_selection()
         return changed
 
-    def undo_all(self):
-        """丢弃全部本地更改，已选课程恢复为教务已选状态。"""
+    def undo_all(self, fast=False):
+        """丢弃全部本地更改，已选课程恢复为教务已选状态。
+
+        fast=True 时只刷新“选择”列勾选状态，不重建整张课程表，
+        用于拉取最新个人课表后的批量撤销，避免主线程长时间卡顿。
+        """
         jiaowu = self._jiaowu_courses()
         jiaowu_keys = self._key_set(jiaowu)
         if not jiaowu_keys or self._selected_key_set() == jiaowu_keys:
@@ -488,14 +492,39 @@ class CourseView(QWidget):
             selected.append(course)
         self.selected_courses = selected
         self.selected_keys = set(seen)
-        self._persist_selection()
+        self._persist_selection(fast=fast)
         return True
 
-    def _persist_selection(self):
+    def _persist_selection(self, fast=False):
         """撤销后统一落盘并刷新勾选状态、通知课表/信息面板。"""
         save_selected_courses(self._selected_file(), self.selected_courses)
-        self.refresh()
+        if fast:
+            self._update_selection_checks()
+        else:
+            self.refresh()
         self._emit_selection()
+
+    def _update_selection_checks(self):
+        """仅更新“选择”列勾选状态（撤销全部时避免重建数千行表格）。"""
+        # 不重建整表、也暂不重排“已选置顶”，以换取撤销瞬间的响应；
+        # 下次搜索或重载课程池时会按新的已选集合重新排序。
+        columns = self.current_config.get_visible_columns()
+        check_col = next((i for i, c in enumerate(columns)
+                          if c.get("name") == "选择"), -1)
+        if check_col < 0:
+            self.refresh()
+            return
+        self.table.blockSignals(True)
+        try:
+            rows = min(self.table.rowCount(), len(self.filtered_data))
+            for row in range(rows):
+                item = self.table.item(row, check_col)
+                if item is None:
+                    continue
+                checked = self._key(self.filtered_data[row]) in self.selected_keys
+                item.setCheckState(Qt.Checked if checked else Qt.Unchecked)
+        finally:
+            self.table.blockSignals(False)
 
     # ---- 复制 / 右键菜单 ----
 

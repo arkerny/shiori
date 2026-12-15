@@ -31,6 +31,7 @@ class MainWindow(QMainWindow):
             not has_content(_files.get("selected_courses", "selected_course.json"))
             and not Path(_files.get("jiaowu_courses", "jiaowu_schedule.json")).is_file()
         )
+        self._undo_after_sync = False  # 本次个人课表拉取是否用于“撤销所有更改”
 
         w = self.config.window
         self.resize(w.get("width", 1500), w.get("height", 800))
@@ -70,7 +71,7 @@ class MainWindow(QMainWindow):
         # 个人课表更新后：infopanel 重读教务文件；课程视图重载已选
         # （loader 会按教务文件刷新免听标记 zxbj 并重发已选信号）
         self.sync.schedule_updated.connect(lambda _n: self.info_panel_view.reload_jiaowu())
-        self.sync.schedule_updated.connect(lambda _n: self.course_view.reload_pool())
+        self.sync.schedule_updated.connect(self._on_schedule_updated)
         # 手动触发：infopanel 两个更新按钮
         self.info_panel_view.sync_courses_requested.connect(self._sync_courses)
         self.info_panel_view.sync_schedule_requested.connect(self._sync_schedule)
@@ -150,7 +151,7 @@ class MainWindow(QMainWindow):
         补种后的重载由 schedule_updated 上统一接的 reload_pool 完成
         （连接顺序在本槽之后，能看到补种结果）。
         """
-        if not self._seed_pending:
+        if self._undo_after_sync or not self._seed_pending:
             return
         files = self.config.files
         if seed_from_jiaowu(files.get("selected_courses", "selected_course.json"),
@@ -167,7 +168,14 @@ class MainWindow(QMainWindow):
             self.set_hint("没有可撤销的更改（或缺少教务已选课数据）")
 
     def _undo_all_changes(self):
-        """撤销所有本地更改，把已选课程恢复为教务已选状态。"""
+        """拉取最新教务已选课并撤销全部本地更改。
+
+        拉取走 HduSyncManager 的后台线程，避免网络等待冻结主进程；拉取
+        成功后由 _on_sync_finished 统一应用撤销。
+        """
+        if self.sync.busy:
+            self.set_hint("正在更新，请稍候再撤销")
+            return
         if not self.course_view.has_changes():
             self.set_hint("没有需要撤销的更改")
             return
@@ -176,7 +184,8 @@ class MainWindow(QMainWindow):
         box.setWindowTitle("撤销所有更改")
         box.setText("确定要撤销所有更改吗？")
         box.setInformativeText(
-            "本地已选课程将恢复为教务系统当前已选课状态，"
+            "本地已选课程将恢复为教务系统当前已选课状态。\n"
+            "撤销前会先拉取最新个人课表，期间请勿关闭程序；"
             "所有补选 / 退选操作都会被丢弃。")
         confirm = box.addButton("撤销所有更改", QMessageBox.AcceptRole)
         cancel = box.addButton("取消", QMessageBox.RejectRole)
@@ -185,11 +194,24 @@ class MainWindow(QMainWindow):
         box.exec()
         if box.clickedButton() is not confirm:
             return
-        if self.course_view.undo_all():
-            self.set_hint("已撤销所有更改，已恢复为教务系统已选状态")
-            logger.info("用户撤销所有本地选课更改")
-        else:
-            self.set_hint("撤销失败：未找到教务已选课数据")
+        self._undo_after_sync = True
+        try:
+            started = self.sync.fetch_schedule(
+                label="撤销所有更改：拉取中…")
+        except Exception:
+            self._undo_after_sync = False
+            logger.exception("撤销所有更改：启动拉取任务失败")
+            self.set_hint("撤销所有更改失败：无法启动拉取任务")
+            return
+        if not started:
+            self._undo_after_sync = False
+            self.set_hint("已有更新任务在进行，请稍候")
+
+    def _on_schedule_updated(self, _count):
+        """个人课表落盘后重载课程视图；撤销流程中跳过，避免与撤销竞争。"""
+        if self._undo_after_sync:
+            return
+        self.course_view.reload_pool()
 
     def _on_sync_started(self, label):
         """任务开始：进度条忙模式 + 提示等待，并禁用更新按钮。"""
@@ -198,7 +220,31 @@ class MainWindow(QMainWindow):
         self.info_panel_view.set_sync_busy(True)
 
     def _on_sync_finished(self, ok, message):
-        """任务结束：收起进度条，按成败切换连接状态。"""
+        """任务结束：收起进度条；撤销任务成功后应用撤销，否则显示结果。"""
+        if self._undo_after_sync:
+            self._undo_after_sync = False
+            try:
+                if ok:
+                    changed = self.course_view.undo_all(fast=True)
+                    if changed:
+                        self.set_hint("已撤销所有更改，已恢复为教务系统最新已选状态")
+                        logger.info("撤销所有更改：已拉取最新个人课表并恢复")
+                    else:
+                        self.set_hint("已拉取最新个人课表，没有需要撤销的更改")
+                    self.set_connection_state("● 已连接", CHROME["ok"])
+                else:
+                    self.set_hint("撤销所有更改失败：拉取个人课表失败，已保留本地选课")
+                    self.set_connection_state("● 未连接", CHROME["danger"])
+                    logger.warning("撤销所有更改失败：%s", message)
+            except Exception:
+                logger.exception("撤销所有更改时应用本地选课状态失败")
+                self.set_hint("撤销所有更改失败：应用本地选课状态时出错")
+                self.set_connection_state("● 未连接", CHROME["danger"])
+            finally:
+                self.set_progress_busy(False)
+                self.info_panel_view.set_sync_busy(False)
+            return
+
         self.set_progress_busy(False)
         self.set_hint(message)
         self.info_panel_view.set_sync_busy(False)

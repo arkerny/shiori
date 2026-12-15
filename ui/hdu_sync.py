@@ -78,10 +78,10 @@ class HduSyncManager(QObject):
                             f"课程信息已更新（{len(result)} 门）")[1],
         )
 
-    def fetch_schedule(self):
-        """更新个人课表（教务已选课）。"""
+    def fetch_schedule(self, label=None):
+        """更新个人课表（教务已选课）；label 可覆盖状态栏提示。"""
         return self._start(
-            "正在更新个人课表…",
+            label or "正在更新个人课表…",
             lambda: fetch_schedule_online(self._config),
             lambda result: (self.schedule_updated.emit(len(result)),
                             f"个人课表已更新（{len(result)} 门已选）")[1],
