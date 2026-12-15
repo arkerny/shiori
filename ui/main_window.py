@@ -2,7 +2,7 @@ import logging
 from pathlib import Path
 
 from PySide6.QtWidgets import (QMainWindow, QSplitter, QLabel, QProgressBar,
-                               QWidget, QHBoxLayout)
+                               QWidget, QHBoxLayout, QMessageBox)
 from PySide6.QtCore import Qt, QTimer
 
 from config.app_config import AppConfig
@@ -53,6 +53,11 @@ class MainWindow(QMainWindow):
 
         # infopanel 设置按钮 -> 打开设置对话框
         self.info_panel_view.settings_requested.connect(self._open_settings)
+
+        # 右键“撤销更改” / “撤销所有更改”按钮 -> 统一回滚到教务已选状态
+        self.schedule_view.undo_requested.connect(self._undo_courses)
+        self.info_panel_view.undo_requested.connect(self._undo_courses)
+        self.info_panel_view.undo_all_requested.connect(self._undo_all_changes)
 
         # ---- 教务系统在线同步（后台线程，状态栏反馈进度）----
         self.sync = HduSyncManager(self.config, self)
@@ -151,6 +156,40 @@ class MainWindow(QMainWindow):
         if seed_from_jiaowu(files.get("selected_courses", "selected_course.json"),
                             files.get("jiaowu_courses", "jiaowu_schedule.json")):
             self._seed_pending = False
+
+    # ---- 撤销更改 ----
+
+    def _undo_courses(self, courses):
+        """把指定课程恢复为教务已选状态（课表/信息面板右键菜单）。"""
+        if self.course_view.undo_courses(courses):
+            self.set_hint("已撤销更改，已恢复为教务系统状态")
+        else:
+            self.set_hint("没有可撤销的更改（或缺少教务已选课数据）")
+
+    def _undo_all_changes(self):
+        """撤销所有本地更改，把已选课程恢复为教务已选状态。"""
+        if not self.course_view.has_changes():
+            self.set_hint("没有需要撤销的更改")
+            return
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Question)
+        box.setWindowTitle("撤销所有更改")
+        box.setText("确定要撤销所有更改吗？")
+        box.setInformativeText(
+            "本地已选课程将恢复为教务系统当前已选课状态，"
+            "所有补选 / 退选操作都会被丢弃。")
+        confirm = box.addButton("撤销所有更改", QMessageBox.AcceptRole)
+        cancel = box.addButton("取消", QMessageBox.RejectRole)
+        box.setDefaultButton(cancel)
+        box.setEscapeButton(cancel)
+        box.exec()
+        if box.clickedButton() is not confirm:
+            return
+        if self.course_view.undo_all():
+            self.set_hint("已撤销所有更改，已恢复为教务系统已选状态")
+            logger.info("用户撤销所有本地选课更改")
+        else:
+            self.set_hint("撤销失败：未找到教务已选课数据")
 
     def _on_sync_started(self, label):
         """任务开始：进度条忙模式 + 提示等待，并禁用更新按钮。"""
@@ -260,6 +299,7 @@ class MainWindow(QMainWindow):
         self.schedule_view.conflicts_changed.connect(self.info_panel_view.update_conflicts)
         self.schedule_view.grid_width_changed.connect(self.info_panel_view.set_table_max_width)
         self.schedule_view.export_started.connect(self._auto_sync_schedule)
+        self.schedule_view.undo_requested.connect(self._undo_courses)
 
         old._stop_export()
         old.deleteLater()

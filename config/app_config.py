@@ -67,6 +67,24 @@ DEFAULT_CONFIG = {
             "route": "",
         },
     },
+    "killcourse": {
+        # KillCourse 导出专项配置（hdu/killcourse.py 消费）。账号、学年学期
+        # 与 course 映射仍取自 hdu 分区和当前已选课程，这里只放 KillCourse
+        # 独有项。导出的 config.json 为明文，SMTP 授权码也会明文写入。
+        "user_agent": "",        # 空 = 由 KillCourse 自动生成
+        "start_time": "",        # 空 = 导出时取当前时间；YYYY-MM-DD HH:MM:SS
+        "wait_course": {
+            "interval": 60,      # 蹲课查询间隔（秒）
+            "enabled": False,    # 是否启用蹲课
+        },
+        "smtp_email": {
+            "host": "smtp.qq.com",
+            "username": "",
+            "password": "",      # SMTP 授权码；随配置明文导出
+            "to": "",
+            "enabled": False,
+        },
+    },
     "table": {
         "default_column_width": 120,  # 列未指定 width 时的默认宽（px）
     },
@@ -323,6 +341,10 @@ class AppConfig:
     @property
     def hdu(self):
         return self._data.get("hdu", {})
+
+    @property
+    def killcourse(self):
+        return self._data.get("killcourse", {})
 
     @property
     def log(self):

@@ -6,12 +6,15 @@ from PySide6.QtGui import QBrush, QColor, QAction
 
 from config.theme import CHROME
 from data.course_loader import load_courses_from_file
+from ui.course_actions import add_copy_actions
 
 
 class InfoPanelView(QWidget):
     settings_requested = Signal()  # 用户点击“设置”，由主窗口打开设置对话框
     sync_courses_requested = Signal()   # 用户点击“更新课程信息”，触发在线拉取课程池
     sync_schedule_requested = Signal()  # 用户点击“更新个人课表”，触发在线拉取已选课
+    undo_requested = Signal(list)       # 用户右键“撤销更改”：传入该行涉及的课程
+    undo_all_requested = Signal()       # 用户点击“撤销所有更改”
 
     def __init__(self, config):
         super().__init__()
@@ -20,6 +23,8 @@ class InfoPanelView(QWidget):
         self._selected_courses = []    # 本地已选课（由 selection_changed 推送）
         self._conflicts = []           # 课表冲突描述（由 schedule_view 推送）
         self._grid_width = 0           # 上方课表网格宽度（由 schedule_view 推送）
+        self._sync_busy = False        # 在线更新进行中（禁用相关按钮）
+        self._selection_loaded = False # 本地已选课是否已由 CourseView 推送
         self.init_ui()
         self._load_jiaowu()
 
@@ -76,6 +81,15 @@ class InfoPanelView(QWidget):
         self.sync_schedule_button.clicked.connect(self.sync_schedule_requested)
         button_layout.addWidget(self.sync_schedule_button)
 
+        self.undo_all_button = QPushButton("撤销所有更改")
+        self.undo_all_button.setFixedWidth(120)
+        self.undo_all_button.setCursor(Qt.PointingHandCursor)
+        self.undo_all_button.setToolTip(
+            "把本地已选课程恢复为教务系统当前已选状态，丢弃所有勾选更改")
+        self.undo_all_button.setEnabled(False)
+        self.undo_all_button.clicked.connect(self.undo_all_requested)
+        button_layout.addWidget(self.undo_all_button)
+
         button_layout.addStretch()
         main_layout.addLayout(button_layout)
 
@@ -100,6 +114,31 @@ class InfoPanelView(QWidget):
 
     def _time(self, course):
         return course.get("sksj", "") or "未排课"
+
+    # ---- 撤销更改（按钮状态 / 菜单启用判断）----
+
+    def _key_set(self, courses):
+        return {self._key(c) for c in courses if self._key(c)}
+
+    def _has_any_change(self):
+        jiaowu_keys = self._key_set(self._jiaowu_courses)
+        if not jiaowu_keys:
+            return False
+        return self._key_set(self._selected_courses) != jiaowu_keys
+
+    def _has_change(self, course):
+        key = self._key(course)
+        jiaowu_keys = self._key_set(self._jiaowu_courses)
+        if not key or not jiaowu_keys:
+            return False
+        selected_keys = self._key_set(self._selected_courses)
+        return (key in selected_keys) != (key in jiaowu_keys)
+
+    def _update_undo_button(self):
+        self.undo_all_button.setEnabled(
+            self._selection_loaded
+            and not self._sync_busy
+            and self._has_any_change())
 
     # ---- 表格结构（列宽 / 行高 / 最大宽度）----
 
@@ -152,9 +191,11 @@ class InfoPanelView(QWidget):
         self._render_table()
 
     def set_sync_busy(self, busy: bool):
-        """在线拉取进行中：禁用两个更新按钮，避免重复触发。"""
+        """在线拉取进行中：禁用更新与撤销按钮，避免数据不一致。"""
+        self._sync_busy = bool(busy)
         self.sync_courses_button.setEnabled(not busy)
         self.sync_schedule_button.setEnabled(not busy)
+        self._update_undo_button()
 
     # ---- 数据来源 ----
 
@@ -172,6 +213,7 @@ class InfoPanelView(QWidget):
     def update_courses(self, courses):
         """本地已选课变化（selection_changed）：重算补/退选并刷新。"""
         self._selected_courses = list(courses)
+        self._selection_loaded = True
         self._render_table()
 
     def update_conflicts(self, conflicts):
@@ -273,6 +315,7 @@ class InfoPanelView(QWidget):
                                  {"courses": rd["courses"], "note": rd["note"]})
                 self.info_table.setItem(r, col, item)
             self.info_table.setRowHeight(r, h)
+        self._update_undo_button()
 
     # ---- 右键复制：课程 / 教学班名称 / 说明 ----
 
@@ -291,18 +334,25 @@ class InfoPanelView(QWidget):
         if not courses and not note:
             return
         self.info_table.selectRow(row)
+        self._make_context_menu(courses, note).exec(
+            self.info_table.viewport().mapToGlobal(pos))
 
+    def _make_context_menu(self, courses, note):
+        """构建信息行右键菜单（六种复制 + 复制说明 + 撤销更改）。"""
         menu = QMenu(self)
-        for label, text in (("复制课程名称", self._join(courses, "kcmc")),
-                            ("复制教学班名称", self._join(courses, "jxbmc")),
-                            ("复制说明", note)):
-            act = QAction(label, menu)
-            act.triggered.connect(
-                lambda _=False, t=text: self._copy(t))
-            if not text:
-                act.setEnabled(False)
-            menu.addAction(act)
-        menu.exec(self.info_table.viewport().mapToGlobal(pos))
+        add_copy_actions(menu, courses, self._copy)
+        menu.addSeparator()
+        note_action = QAction("复制说明", menu)
+        note_action.setEnabled(bool(note))
+        note_action.triggered.connect(lambda _=False, t=note: self._copy(t))
+        menu.addAction(note_action)
+        menu.addSeparator()
+        undo_action = QAction("撤销更改", menu)
+        undo_action.setEnabled(any(self._has_change(c) for c in courses))
+        undo_action.triggered.connect(
+            lambda _=False, cs=list(courses): self.undo_requested.emit(cs))
+        menu.addAction(undo_action)
+        return menu
 
     @staticmethod
     def _join(courses, field):

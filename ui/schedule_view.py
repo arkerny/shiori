@@ -1,15 +1,29 @@
 import logging
+from pathlib import Path
 
 from PySide6.QtCore import QObject, QPoint, Qt, QThread, Signal
-from PySide6.QtGui import QAction, QColor, QImage, QPainter
+from PySide6.QtGui import (QAction, QColor, QFont, QFontMetrics, QImage,
+                           QPainter, QTextDocument)
 from PySide6.QtWidgets import (QApplication, QFileDialog, QFrame, QHBoxLayout,
                                QHeaderView, QLabel, QMenu, QPushButton,
-                               QSizePolicy, QTableWidget, QTableWidgetItem,
-                               QVBoxLayout, QWidget)
+                               QMessageBox, QSizePolicy, QTableWidget,
+                               QTableWidgetItem, QVBoxLayout, QWidget)
 
 from config.theme import (CHROME, COURSE_COLORS, SEGMENT_RE, item_sep)
+from data.course_loader import load_courses_from_file
+from hdu.killcourse import KillCourseExportError, build_config, save_config
+from ui.course_actions import add_copy_actions
 
 logger = logging.getLogger(__name__)
+
+
+def _default_killcourse_path():
+    """导出默认位置：用户主目录下的 config.json。
+
+    不能以程序当前目录（~/.shiori）为默认，否则容易覆盖 shiori 自己的
+    config.json；桌面/下载目录可能被云盘自动同步，也不作为默认。
+    """
+    return str(Path.home() / "config.json")
 
 
 def _to_float(value):
@@ -105,6 +119,11 @@ def _esc(text):
             .replace("&", "&amp;")
             .replace("<", "&lt;")
             .replace(">", "&gt;"))
+
+
+def _breakable(text):
+    """在连字符/右括号后插入零宽空格，让长教学班名可在格内换行。"""
+    return str(text).replace("-", "-\u200b").replace(")", ")\u200b")
 
 
 def _segment_locations(jxdd):
@@ -230,6 +249,7 @@ class ScheduleView(QWidget):
     conflicts_changed = Signal(list)  # 冲突描述列表，供 infopanel 用淡红行展示
     grid_width_changed = Signal(int)  # 课表网格总宽，供 infopanel 对齐最大宽度
     export_started = Signal()  # 开始导出课表（主窗口借此先更新个人课表）
+    undo_requested = Signal(list)  # 右键“撤销更改”：该格涉及的课程
 
     def __init__(self, config):
         super().__init__()
@@ -302,6 +322,22 @@ class ScheduleView(QWidget):
         self._stats_layout.addWidget(self.label_conflicts)
         self._stats_layout.addStretch()
         self._stats_layout.addWidget(self.label_credit_over)
+
+        # 导出 KillCourse 配置（明文，导出前会弹“请勿分享”提醒）
+        self.killcourse_button = QPushButton("导出 KillCourse 配置")
+        self.killcourse_button.setCursor(Qt.PointingHandCursor)
+        self.killcourse_button.setToolTip(
+            "把当前选课状态导出为 KillCourse 可导入的 config.json"
+            "（含明文账号密码/授权码，请勿分享）")
+        self.killcourse_button.setStyleSheet(
+            f"QPushButton {{ background:{CHROME['surface']};"
+            f" color:{CHROME['text']};"
+            f" border:1px solid {CHROME['separator']};"
+            f" border-radius:6px; padding:6px 12px; font-size:12px; }}"
+            f"QPushButton:hover {{ background:{CHROME['header_bg']}; }}"
+        )
+        self.killcourse_button.clicked.connect(self._export_killcourse)
+        self._stats_layout.addWidget(self.killcourse_button)
 
         self.export_button = QPushButton("导出课表")
         self.export_button.setCursor(Qt.PointingHandCursor)
@@ -383,16 +419,16 @@ class ScheduleView(QWidget):
                 f" color:{CHROME['free_chip_fg']};'>{label}周</span>")
         return " ".join(chips)
 
-    def _item_html(self, item):
+    def _item_html(self, item, fg=None):
         """单个课程项的富文本。
 
         顺序：空闲周标签（最上方） -> 课程名 -> 教师 -> 教学班 -> 地点。
         """
         course = item.course
-        fg = item.color[1]
+        fg = fg or item.color[1]
         name = _esc(course.get("kcmc", ""))
         teacher = _esc(course.get("jsmc", ""))
-        jxb = _esc(course.get("jxbmc", ""))
+        jxb = _breakable(_esc(course.get("jxbmc", "")))
         loc = _format_locs(item.locs)
         # 免听标记：课程名旁的小标签，提示该课周次按空闲处理
         audit = ""
@@ -411,9 +447,126 @@ class ScheduleView(QWidget):
             f"</div>"
         )
 
-    def _cell_html(self, cell):
+    def _elide(self, text, width, bold=False, px=10):
+        """按像素宽度截断文本并加省略号（与 HTML 中的字号对应）。"""
+        font = QFont(self.font())
+        font.setPixelSize(px)
+        font.setBold(bold)
+        return QFontMetrics(font).elidedText(
+            str(text), Qt.ElideRight, max(1, int(width)))
+
+    def _compact_item_html(self, item, fg, width,
+                           show_detail=True, show_loc=True):
+        """多课程格的紧凑单课程项：空闲周 + 课程名 + 教师 + 地点。
+
+        完整信息在整格 tooltip；按可用高度逐级裁掉教师/地点行。
+        """
+        course = item.course
+        name = course.get("kcmc") or course.get("jxbmc") or "课程"
+        if str(course.get("zxbj", "")).strip() == "是":
+            name = "免听 " + str(name)
+        teacher = str(course.get("jsmc") or "").strip()
+        jxb = str(course.get("jxbmc") or "").strip()
+        # 教学班名称较长，格内显示教师即可
+        detail = teacher or jxb
+        name = self._elide(name, width, bold=True, px=12)
+        detail = self._elide(detail, width, px=10) if detail else ""
+        locs = []
+        for loc, _weeks in item.locs:
+            loc = str(loc or "").strip()
+            if loc and loc not in locs:
+                locs.append(loc)
+        loc_text = self._elide(" / ".join(locs), width, px=10) if locs else ""
+        parts = [
+            f"<div style='color:{fg};'>",
+            f"<div style='font-size:10px; margin-bottom:1px;'>"
+            f"空闲周：{self._free_chips(item.weeks)}</div>",
+            f"<div style='font-weight:700; font-size:12px;'>"
+            f"{_esc(name)}</div>",
+        ]
+        if detail and show_detail:
+            parts.append(
+                f"<div style='font-size:10px; opacity:0.85;'>"
+                f"{_esc(detail)}</div>")
+        if loc_text and show_loc:
+            parts.append(
+                f"<div style='font-size:10px; opacity:0.8;'>"
+                f"{_esc(loc_text)}</div>")
+        parts.append("</div>")
+        return "".join(parts)
+
+    def _compact_cell_html(self, cell, fg, width, height):
+        """多课程格的紧凑渲染：按格高限制项数，避免内容撑出单元格。"""
+        items = cell.items
+        budget = max(1, height - 14 - (18 if cell.conflicted else 0))
+        # 优先保住课程门数：同一门数下再依次裁掉教师/地点行
+        for count in range(len(items), 0, -1):
+            for show_detail, show_loc in ((True, True), (True, False),
+                                          (False, True), (False, False)):
+                html = item_sep().join(
+                    self._compact_item_html(item, fg, width,
+                                            show_detail, show_loc)
+                    for item in items[:count])
+                hidden = len(items) - count
+                if hidden:
+                    html += (f"<div style='font-size:10px;"
+                             f" color:{CHROME['muted']}; margin-top:1px;'>"
+                             f"还有 {hidden} 门（右键查看）</div>")
+                if self._html_height(html, width) <= budget:
+                    return html
+        # 极端情况：一门都放不下，仍按一门显示（由 QLabel 裁剪）
+        return self._compact_item_html(items[0], fg, width, False, False)
+
+    def _html_height(self, html, width):
+        """富文本在给定宽度下的高度（用于判断是否撑出单元格）。"""
+        doc = QTextDocument()
+        doc.setDefaultFont(self.font())
+        doc.setHtml(html)
+        doc.setTextWidth(max(1, int(width)))
+        return doc.size().height()
+
+    def _cell_tooltip(self, cell):
+        """整格完整信息（紧凑显示时作为补充，含地点与被隐藏的课程）。"""
+        parts = ["⚠ 时间冲突"] if cell.conflicted else []
+        for item in cell.items:
+            course = item.course
+            lines = [str(course.get("kcmc")
+                         or course.get("jxbmc") or "课程")]
+            teacher = str(course.get("jsmc") or "").strip()
+            if teacher:
+                lines.append(f"教师：{teacher}")
+            jxb = str(course.get("jxbmc") or "").strip()
+            if jxb:
+                lines.append(f"教学班：{jxb}")
+            locs = []
+            for loc, _weeks in item.locs:
+                loc = str(loc or "").strip()
+                if loc and loc not in locs:
+                    locs.append(loc)
+            if locs:
+                lines.append("地点：" + " / ".join(locs))
+            free = set(range(1, self._total_weeks + 1)) - item.weeks
+            lines.append("空闲周：" + _compress_weeks(free))
+            if str(course.get("zxbj", "")).strip() == "是":
+                lines.append("免听")
+            parts.append("\n".join(lines))
+        return "\n\n".join(parts)
+
+    def _cell_html(self, cell, width=0, height=0):
         """整格内容：多课程项以分隔线串联，冲突时加警示横幅。"""
-        inner = item_sep().join(self._item_html(it) for it in cell.items)
+        # 同一格共用一个文字色（与格底色配套），避免多门课颜色不一
+        fg = cell.items[0].color[1]
+        budget = max(1, height - 14 - (18 if cell.conflicted else 0))
+        if len(cell.items) > 1 and width and height:
+            inner = self._compact_cell_html(cell, fg, width, height)
+        elif width and height:
+            full = self._item_html(cell.items[0], fg)
+            # 单门课也会因长课名/多地点撑出格：放不下时同样转紧凑格式
+            inner = (full if self._html_height(full, width) <= budget
+                     else self._compact_cell_html(cell, fg, width, height))
+        else:
+            inner = item_sep().join(
+                self._item_html(it, fg) for it in cell.items)
         if cell.conflicted:
             banner = (f"<div style='color:{CHROME['conflict_fg']};"
                       f" font-weight:700;"
@@ -602,13 +755,17 @@ class ScheduleView(QWidget):
                 if span < 1:
                     continue
                 table.setSpan(row, col, span, 1)
-                label = QLabel(self._cell_html(blk))
+                # 多课程格按可用宽高紧凑排布，避免文字撑出单元格
+                text_width = max(40, table.columnWidth(col) - 13)
+                cell_height = span * table.verticalHeader().defaultSectionSize()
+                label = QLabel(self._cell_html(blk, text_width, cell_height))
                 label.setWordWrap(True)
                 label.setAlignment(Qt.AlignLeft | Qt.AlignTop)
                 label.setStyleSheet(
                     f"QLabel {{ background-color:{_cell_bg(blk)};"
                     f" border-radius:4px; padding:4px; }}"
                 )
+                label.setToolTip(self._cell_tooltip(blk))
                 table.setCellWidget(row, col, label)
 
         # 左栏最大宽度：不超过表格实际所需宽度 + 留白 + 滚动条预留，
@@ -661,43 +818,157 @@ class ScheduleView(QWidget):
         if not blk:
             return
 
-        courses = [it.course for it in blk.items]
+        # 同一门课可能因多地点/多周次段在格内出现多次，菜单按课程去重
+        courses = []
+        for it in blk.items:
+            if not any(it.course is c for c in courses):
+                courses.append(it.course)
+        self._make_cell_menu(courses).exec(
+            self.timetable.viewport().mapToGlobal(pos))
+
+    def _make_cell_menu(self, courses):
+        """构建课表格右键菜单（六种复制 + 重复课程 + 撤销更改）。"""
         menu = QMenu(self)
-        multi = len(courses) > 1
-        for course in courses:
-            name = course.get("kcmc", "") or course.get("jxbmc", "") or "课程"
-            prefix = f"[{name}] " if multi else ""
-            a_name = QAction(f"{prefix}复制课程名称", menu)
-            a_name.triggered.connect(
-                lambda _=False, c=course: self._copy(c.get("kcmc", "")))
-            a_jxb = QAction(f"{prefix}复制教学班名称", menu)
-            a_jxb.triggered.connect(
-                lambda _=False, c=course: self._copy(c.get("jxbmc", "")))
-            a_both = QAction(f"{prefix}复制课程名 / 教学班", menu)
-            a_both.triggered.connect(
-                lambda _=False, c=course: self._copy(
-                    f"{c.get('kcmc', '')}\t{c.get('jxbmc', '')}"))
-            
-            menu.addAction(a_name)
-            menu.addAction(a_jxb)
-            menu.addAction(a_both)
+        if len(courses) == 1:
+            add_copy_actions(menu, courses, self._copy)
+        else:
+            # 同一格多门课：每门课一个子菜单，保留逐门复制的能力
+            for course in courses:
+                name = (course.get("kcmc", "")
+                        or course.get("jxbmc", "") or "课程")
+                submenu = QMenu(str(name).replace("&", "&&"), menu)
+                add_copy_actions(submenu, [course], self._copy)
+                menu.addMenu(submenu)
+            menu.addSeparator()
+            # 原有的“复制全部重复课程信息”保留
+            all_text = "\n".join(
+                f"{c.get('kcmc', '')}\t{c.get('jxbmc', '')}"
+                for c in courses)
+            all_action = QAction("复制全部（课程名 / 教学班）", menu)
+            all_action.triggered.connect(
+                lambda _=False, t=all_text: self._copy(t))
+            menu.addAction(all_action)
+        menu.addSeparator()
+        undo_action = QAction("撤销更改", menu)
+        undo_action.setEnabled(self._needs_undo(courses))
+        undo_action.triggered.connect(
+            lambda _=False, cs=list(courses): self.undo_requested.emit(cs))
+        menu.addAction(undo_action)
+        return menu
 
-            if multi:
-                menu.addSeparator()
+    def _needs_undo(self, courses):
+        """这些课程是否与教务已选状态不一致（与另外两个右键菜单一致）。"""
+        field = self._config.course.get("key_field", "jxbmc")
 
-        if multi:
-            a_all = QAction("复制全部（课程名 / 教学班）", menu)
-            a_all.triggered.connect(lambda _=False: self._copy(
-                "\n".join(f"{c.get('kcmc', '')}\t{c.get('jxbmc', '')}"
-                          for c in courses)))
-            menu.addAction(a_all)
+        def key(course):
+            return str(course.get(field) or "").strip()
 
-        menu.exec(self.timetable.viewport().mapToGlobal(pos))
+        jiaowu = load_courses_from_file(
+            self._config.files.get("jiaowu_courses", "jiaowu_schedule.json"))
+        if not jiaowu:
+            return False
+        jiaowu_keys = {key(c) for c in jiaowu if key(c)}
+        selected_keys = {key(c) for c in self._courses if key(c)}
+        return any((key(c) in selected_keys) != (key(c) in jiaowu_keys)
+                   for c in courses if key(c))
 
     @staticmethod
     def _copy(text):
         if text:
             QApplication.clipboard().setText(str(text))
+
+    # ---- 导出 KillCourse 配置（明文，必须提醒用户勿分享）----
+
+    def _jiaowu_courses(self):
+        """读取教务已选课，用于生成“退选”项；文件缺失时返回空列表。"""
+        return load_courses_from_file(
+            self._config.files.get("jiaowu_courses", "jiaowu_schedule.json"))
+
+    def _export_killcourse(self):
+        """导出 KillCourse 可导入的 config.json。
+
+        导出前先弹“请勿分享”提醒（文件按要求为明文），再选择保存位置。
+        """
+        try:
+            data, stats = build_config(
+                self._config, self._courses, self._jiaowu_courses())
+        except KillCourseExportError as e:
+            QMessageBox.warning(self, "无法导出 KillCourse 配置", str(e))
+            return
+        if not stats["select"] and not stats["drop"]:
+            if stats["skipped"]:
+                detail = (f"有 {stats['skipped']} 门课程的教学班名称与当前学年学期"
+                          "不匹配，无法写入。\n"
+                          "请确认设置中的学年学期与已选课程是否一致。")
+            else:
+                detail = ("当前没有已选课程，教务系统也没有可退选的课程。\n"
+                          "请先在课程列表中勾选课程，或更新个人课表后重试。")
+            QMessageBox.information(
+                self, "没有可导出的课程", detail)
+            return
+
+        notes = []
+        if not stats["account_ready"]:
+            notes.append(
+                "注意：当前没有完整的教务系统账号，导出的配置无法直接使用。")
+        if stats["skipped"]:
+            notes.append(f"已跳过 {stats['skipped']} 门学年学期不匹配的课程。")
+        extra = ("\n" + "\n".join(notes) + "\n") if notes else ""
+
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Warning)
+        box.setWindowTitle("请勿分享此配置文件")
+        box.setText("即将导出 KillCourse 配置（明文，请勿分享）")
+        box.setInformativeText(
+            f"将写入 {stats['select']} 门已选课程（值为 1）和 "
+            f"{stats['drop']} 门教务已选但本地未选的课程（值为 0）。\n"
+            f"{extra}\n"
+            "文件中的账号、密码、Cookie 与 SMTP 授权码以明文保存，"
+            "任何拿到它的人都能登录你的账号。\n"
+            "KillCourse 导入后会自动加密保存，但导出文件本身仍是明文。\n\n"
+            "请勿通过聊天、网盘、GitHub 等任何方式分享或上传此文件。")
+        continue_button = box.addButton("继续导出", QMessageBox.AcceptRole)
+        cancel_button = box.addButton("取消", QMessageBox.RejectRole)
+        box.setDefaultButton(cancel_button)  # 默认取消，避免回车误导出
+        box.setEscapeButton(cancel_button)
+        box.exec()
+        if box.clickedButton() is not continue_button:
+            return
+
+        path, _ = QFileDialog.getSaveFileName(
+            self, "导出 KillCourse 配置（明文，请勿分享）",
+            _default_killcourse_path(), "JSON 文件 (*.json)")
+        if not path:
+            return
+        if not path.lower().endswith(".json"):
+            path += ".json"
+        # 程序当前目录是 ~/.shiori，防止把 shiori 自己的配置覆盖掉
+        try:
+            same_file = (Path(path).resolve()
+                         == Path(self._config.config_file).resolve())
+        except OSError:
+            same_file = False
+        if same_file:
+            QMessageBox.warning(
+                self, "不能覆盖 Shiori 配置",
+                "所选路径是 Shiori 自己的 config.json，"
+                "请换一个目录或文件名。")
+            return
+
+        try:
+            save_config(path, data)
+        except OSError as e:
+            logger.error("导出 KillCourse 配置失败：%s", e)
+            self._set_export_status(False, f"导出失败：{e}")
+            QMessageBox.critical(self, "导出失败", f"无法写入文件：\n{e}")
+            return
+
+        hint = f"KillCourse 配置已导出：{path}（明文，请勿分享）"
+        if Path(path).name != "config.json":
+            hint += "；请重命名为 config.json 并放入 KillCourse 目录"
+        else:
+            hint += "；请放入 KillCourse 目录"
+        self._set_export_status(False, hint)
 
     # ---- 导出（PNG，直接渲染 QTableWidget）----
 

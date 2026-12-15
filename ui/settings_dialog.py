@@ -1,16 +1,19 @@
 import copy
 import logging
+from datetime import datetime
 
 from PySide6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QTabWidget,
                                QWidget, QFormLayout, QGroupBox, QLineEdit,
                                QCheckBox, QComboBox, QSpinBox, QPushButton,
                                QDialogButtonBox, QListWidget, QListWidgetItem,
                                QGridLayout, QLabel, QTimeEdit, QScrollArea,
-                               QFrame, QAbstractSpinBox, QApplication)
+                               QFrame, QAbstractSpinBox, QApplication,
+                               QMessageBox)
 from PySide6.QtCore import Qt, Signal, QTime, QObject, QEvent
 
 from config.app_config import AppConfig
-from hdu.client import DEFAULT_USER_AGENT
+from hdu.client import DEFAULT_USER_AGENT, as_int
+from hdu.killcourse import DEFAULT_SMTP_HOST
 
 logger = logging.getLogger(__name__)
 
@@ -304,6 +307,7 @@ class SettingsDialog(QDialog):
         self.tabs = _PlainPaneTabs()
         for title, builder in (("通用", self._create_general_tab),
                                ("教务系统", self._create_hdu_tab),
+                               ("KillCourse", self._create_killcourse_tab),
                                ("课程表列", self._create_columns_tab),
                                ("信息面板", self._create_info_tab),
                                ("课表", self._create_schedule_tab),
@@ -451,6 +455,91 @@ class SettingsDialog(QDialog):
         self.edit_route = QLineEdit(cookies.get("route", ""))
         cookie_form.addRow("route", self.edit_route)
         tab_layout.addWidget(cookie_group)
+
+        tab_layout.addStretch()
+        return tab
+
+    def _create_killcourse_tab(self) -> QWidget:
+        kc = self._data.get("killcourse", {})
+        wait = kc.get("wait_course", {})
+        smtp = kc.get("smtp_email", {})
+
+        tab = QWidget()
+        tab_layout = QVBoxLayout(tab)
+
+        intro = QLabel(
+            "以下配置仅用于导出 KillCourse 的 config.json；账号、学年学期和"
+            "课程仍取自「教务系统」页与当前已选课程。")
+        intro.setWordWrap(True)
+        tab_layout.addWidget(intro)
+
+        request_group = QGroupBox("请求")
+        request_form = QFormLayout(request_group)
+        self.edit_killcourse_ua = QLineEdit(str(kc.get("user_agent", "")))
+        self.edit_killcourse_ua.setPlaceholderText("留空 = 由 KillCourse 自动生成")
+        self.edit_killcourse_ua.setToolTip(
+            "KillCourse 请求使用的 User-Agent；留空时由 KillCourse 自动生成")
+        request_form.addRow("User-Agent", self.edit_killcourse_ua)
+        tab_layout.addWidget(request_group)
+
+        select_group = QGroupBox("选课")
+        select_form = QFormLayout(select_group)
+        self.edit_killcourse_start_time = QLineEdit(
+            str(kc.get("start_time", "")))
+        self.edit_killcourse_start_time.setPlaceholderText(
+            "YYYY-MM-DD HH:MM:SS（留空 = 当前时间）")
+        self.edit_killcourse_start_time.setToolTip(
+            "KillCourse 开始选/退课的时间；留空时导出使用当前时间")
+        select_form.addRow("开始时间", self.edit_killcourse_start_time)
+        tab_layout.addWidget(select_group)
+
+        wait_group = QGroupBox("蹲课")
+        wait_form = QFormLayout(wait_group)
+        self.check_killcourse_wait_enabled = QCheckBox("启用蹲课")
+        self.check_killcourse_wait_enabled.setChecked(
+            bool(wait.get("enabled", False)))
+        self.check_killcourse_wait_enabled.setToolTip(
+            "开启后 KillCourse 只蹲选课程列表中有余量的课程，不再执行定时选/退课")
+        wait_form.addRow("", self.check_killcourse_wait_enabled)
+        self.spin_killcourse_wait_interval = QSpinBox()
+        self.spin_killcourse_wait_interval.setRange(1, 3600)
+        self.spin_killcourse_wait_interval.setValue(
+            as_int(wait.get("interval"), 60))
+        self.spin_killcourse_wait_interval.setToolTip("蹲课查询间隔（秒）")
+        wait_form.addRow("查询间隔（秒）", self.spin_killcourse_wait_interval)
+        tab_layout.addWidget(wait_group)
+
+        smtp_group = QGroupBox("邮件通知")
+        smtp_form = QFormLayout(smtp_group)
+        self.check_killcourse_smtp_enabled = QCheckBox("启用邮件通知")
+        self.check_killcourse_smtp_enabled.setChecked(
+            bool(smtp.get("enabled", False)))
+        self.check_killcourse_smtp_enabled.setToolTip(
+            "蹲课/选课成功后发送邮件通知；需填写完整 SMTP 信息")
+        smtp_form.addRow("", self.check_killcourse_smtp_enabled)
+        self.edit_killcourse_smtp_host = QLineEdit(
+            str(smtp.get("host") or DEFAULT_SMTP_HOST))
+        self.edit_killcourse_smtp_host.setPlaceholderText(DEFAULT_SMTP_HOST)
+        smtp_form.addRow("SMTP 服务器", self.edit_killcourse_smtp_host)
+        self.edit_killcourse_smtp_username = QLineEdit(
+            str(smtp.get("username", "")))
+        self.edit_killcourse_smtp_username.setPlaceholderText("发件邮箱")
+        smtp_form.addRow("发件邮箱", self.edit_killcourse_smtp_username)
+        self.edit_killcourse_smtp_password = QLineEdit(
+            str(smtp.get("password", "")))
+        self.edit_killcourse_smtp_password.setEchoMode(QLineEdit.Password)
+        self.edit_killcourse_smtp_password.setPlaceholderText("SMTP 授权码")
+        smtp_form.addRow("授权码", self.edit_killcourse_smtp_password)
+        self.edit_killcourse_smtp_to = QLineEdit(str(smtp.get("to", "")))
+        self.edit_killcourse_smtp_to.setPlaceholderText("收件邮箱")
+        smtp_form.addRow("收件邮箱", self.edit_killcourse_smtp_to)
+        tab_layout.addWidget(smtp_group)
+
+        note = QLabel(
+            "导出的 KillCourse 配置为明文，SMTP 授权码也会明文写入；"
+            "请勿分享导出的 config.json。")
+        note.setWordWrap(True)
+        tab_layout.addWidget(note)
 
         tab_layout.addStretch()
         return tab
@@ -679,6 +768,8 @@ class SettingsDialog(QDialog):
 
     def _accept(self):
         """收集全部控件值写回工作副本，整体写回 AppConfig 并落盘。"""
+        if not self._validate_killcourse():
+            return
         self._collect()
 
         # “选择”列固定可见
@@ -694,6 +785,35 @@ class SettingsDialog(QDialog):
             logger.error("配置保存失败：%s", e)
         self.config_saved.emit(self._config)
         super().accept()
+
+    def _validate_killcourse(self):
+        """校验 KillCourse 页：开始时间格式与启用邮件时的必填项。"""
+        start_time = self.edit_killcourse_start_time.text().strip()
+        if start_time:
+            try:
+                datetime.strptime(start_time, "%Y-%m-%d %H:%M:%S")
+            except ValueError:
+                QMessageBox.warning(
+                    self, "KillCourse 开始时间格式错误",
+                    "开始时间请使用 YYYY-MM-DD HH:MM:SS 格式，"
+                    "或留空让导出时使用当前时间。")
+                return False
+
+        if self.check_killcourse_smtp_enabled.isChecked():
+            missing = [
+                label for label, edit in (
+                    ("SMTP 服务器", self.edit_killcourse_smtp_host),
+                    ("发件邮箱", self.edit_killcourse_smtp_username),
+                    ("授权码", self.edit_killcourse_smtp_password),
+                    ("收件邮箱", self.edit_killcourse_smtp_to),
+                ) if not edit.text().strip()
+            ]
+            if missing:
+                QMessageBox.warning(
+                    self, "KillCourse 邮件配置不完整",
+                    "启用邮件通知前请填写：" + "、".join(missing))
+                return False
+        return True
 
     def _collect(self):
         data = self._data
@@ -729,6 +849,21 @@ class SettingsDialog(QDialog):
         hdu["cookies"] = {"enabled": self.check_cookies_enabled.isChecked(),
                           "jsessionid": self.edit_jsessionid.text(),
                           "route": self.edit_route.text()}
+
+        kc = data.setdefault("killcourse", {})
+        kc["user_agent"] = self.edit_killcourse_ua.text()
+        kc["start_time"] = self.edit_killcourse_start_time.text().strip()
+        kc["wait_course"] = {
+            "interval": self.spin_killcourse_wait_interval.value(),
+            "enabled": self.check_killcourse_wait_enabled.isChecked(),
+        }
+        kc["smtp_email"] = {
+            "host": self.edit_killcourse_smtp_host.text().strip(),
+            "username": self.edit_killcourse_smtp_username.text().strip(),
+            "password": self.edit_killcourse_smtp_password.text(),
+            "to": self.edit_killcourse_smtp_to.text().strip(),
+            "enabled": self.check_killcourse_smtp_enabled.isChecked(),
+        }
 
         data["course_columns"] = self.course_columns_editor.columns()
 

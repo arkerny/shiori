@@ -56,5 +56,5 @@ mode = onefile
 # specify any extra nuitka arguments
 # --include-package-data = pypinyin/certifi：两者都在运行期按 __file__ 相对
 # 路径读包内数据文件（拼音字典 / ca 证书），nuitka 不会自动打入，须显式包含
-extra_args = --quiet --noinclude-qt-translations --include-package-data=pypinyin --include-package-data=certifi
-
+# --macos-app-name/version：交付包的 Info.plist 使用 Shiori/1.0.0，而不是默认的 main
+extra_args = --quiet --noinclude-qt-translations --include-package-data=pypinyin --include-package-data=certifi --macos-app-name=Shiori --macos-app-version=1.0.0

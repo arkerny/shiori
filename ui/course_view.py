@@ -13,6 +13,7 @@ from data.course_loader import load_courses_from_file
 from data.selection_store import (apply_audit_marks, load_selected_courses,
                                   save_selected_courses)
 from ui import search as search_logic
+from ui.course_actions import add_copy_actions
 
 logger = logging.getLogger(__name__)
 
@@ -233,7 +234,7 @@ class CourseView(QWidget):
 
         self.table.itemChanged.connect(self._on_item_changed)
 
-        # 右键菜单：复制教学班名称 / 课程名称 / 课程代码
+        # 右键菜单：复制课程信息 / 撤销更改
         self.table.setContextMenuPolicy(Qt.CustomContextMenu)
         self.table.customContextMenuRequested.connect(self._show_context_menu)
 
@@ -419,6 +420,83 @@ class CourseView(QWidget):
         # 发射完整课程 dict 列表，供 schedule_view 等直接使用
         self.selection_changed.emit(list(self.selected_courses))
 
+    # ---- 撤销更改（恢复为教务已选状态）----
+
+    def _jiaowu_courses(self):
+        """读取教务已选课；文件缺失/解析失败时返回空列表。"""
+        return load_courses_from_file(self._jiaowu_file())
+
+    def _selected_key_set(self):
+        return {self._key(c) for c in self.selected_courses if self._key(c)}
+
+    def _key_set(self, courses):
+        return {self._key(c) for c in courses if self._key(c)}
+
+    def _has_change(self, course):
+        """该课程是否与教务已选状态不一致（有可撤销的更改）。"""
+        key = self._key(course)
+        jiaowu_keys = self._key_set(self._jiaowu_courses())
+        if not key or not jiaowu_keys:
+            return False
+        return (key in self.selected_keys) != (key in jiaowu_keys)
+
+    def has_changes(self):
+        """本地已选与教务已选是否存在差异（供“撤销所有更改”按钮）。"""
+        jiaowu_keys = self._key_set(self._jiaowu_courses())
+        if not jiaowu_keys:
+            return False
+        return self._selected_key_set() != jiaowu_keys
+
+    def undo_courses(self, courses):
+        """把给定课程恢复为教务已选状态；返回是否真的改动了本地已选。"""
+        jiaowu = self._jiaowu_courses()
+        if not jiaowu:
+            return False
+        jiaowu_by_key = {self._key(c): c for c in jiaowu if self._key(c)}
+        changed = False
+        for course in courses or []:
+            key = self._key(course)
+            if not key:
+                continue
+            if key in jiaowu_by_key:
+                if key not in self.selected_keys:
+                    self.selected_courses.append(jiaowu_by_key[key])
+                    self.selected_keys.add(key)
+                    changed = True
+            elif key in self.selected_keys:
+                self.selected_courses = [c for c in self.selected_courses
+                                         if self._key(c) != key]
+                self.selected_keys.discard(key)
+                changed = True
+        if changed:
+            self._persist_selection()
+        return changed
+
+    def undo_all(self):
+        """丢弃全部本地更改，已选课程恢复为教务已选状态。"""
+        jiaowu = self._jiaowu_courses()
+        jiaowu_keys = self._key_set(jiaowu)
+        if not jiaowu_keys or self._selected_key_set() == jiaowu_keys:
+            return False
+        selected = []
+        seen = set()
+        for course in jiaowu:
+            key = self._key(course)
+            if not key or key in seen:
+                continue
+            seen.add(key)
+            selected.append(course)
+        self.selected_courses = selected
+        self.selected_keys = set(seen)
+        self._persist_selection()
+        return True
+
+    def _persist_selection(self):
+        """撤销后统一落盘并刷新勾选状态、通知课表/信息面板。"""
+        save_selected_courses(self._selected_file(), self.selected_courses)
+        self.refresh()
+        self._emit_selection()
+
     # ---- 复制 / 右键菜单 ----
 
     def _field_for(self, display_name):
@@ -443,20 +521,28 @@ class CourseView(QWidget):
                              courses)
 
     def _show_context_menu(self, pos):
-        """右键菜单：复制该行的教学班名称 / 课程名称 / 课程代码。"""
+        """右键菜单：复制该行的课程信息 / 撤销更改。"""
         row = self.table.rowAt(pos.y())
         if row < 0 or row >= len(self.filtered_data):
             return
         course = self.filtered_data[row]
         self.table.selectRow(row)
+        self._make_context_menu(course).exec(
+            self.table.viewport().mapToGlobal(pos))
 
+    def _make_context_menu(self, course):
+        """构建单行右键菜单（六种复制 + 撤销更改）。"""
         menu = QMenu(self)
-        for label, display_name in (("复制教学班名称", "教学班"),
-                                    ("复制课程名称", "课程名称"),
-                                    ("复制课程代码", "课程代码")):
-            field = self._field_for(display_name)
-            act = QAction(label, self)
-            act.triggered.connect(
-                lambda checked=False, f=field: self._copy_value(f, [course]))
-            menu.addAction(act)
-        menu.exec(self.table.viewport().mapToGlobal(pos))
+        add_copy_actions(menu, [course], self._copy_text)
+        menu.addSeparator()
+        undo_action = QAction("撤销更改", menu)
+        undo_action.setEnabled(self._has_change(course))
+        undo_action.triggered.connect(
+            lambda _=False, c=course: self.undo_courses([c]))
+        menu.addAction(undo_action)
+        return menu
+
+    @staticmethod
+    def _copy_text(text):
+        if text:
+            QApplication.clipboard().setText(str(text))
