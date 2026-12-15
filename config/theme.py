@@ -95,9 +95,8 @@ def load_theme(theme_cfg):
 
 
 def item_sep():
-    """同一单元格内多门课程的虚线分隔（HTML，颜色随主题）。"""
-    return (f"<hr style='border:none; border-top:1px dashed "
-            f"{CHROME['separator']}; margin:4px 0;'/>")
+    """同一单元格内多门课程的空行分隔（HTML）。"""
+    return "<div style='font-size:10px;'>&nbsp;</div>"
 
 
 def _global_stylesheet():

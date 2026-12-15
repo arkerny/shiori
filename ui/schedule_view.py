@@ -2,8 +2,7 @@ import logging
 from pathlib import Path
 
 from PySide6.QtCore import QObject, QPoint, Qt, QThread, Signal
-from PySide6.QtGui import (QAction, QColor, QFont, QFontMetrics, QImage,
-                           QPainter, QTextDocument)
+from PySide6.QtGui import (QAction, QColor, QImage, QPainter, QTextDocument)
 from PySide6.QtWidgets import (QApplication, QFileDialog, QFrame, QHBoxLayout,
                                QHeaderView, QLabel, QMenu, QPushButton,
                                QMessageBox, QSizePolicy, QTableWidget,
@@ -416,7 +415,7 @@ class ScheduleView(QWidget):
             label = str(s) if s == e else f"{s}-{e}"
             chips.append(
                 f"<span style='background-color:{CHROME['free_chip_bg']};"
-                f" color:{CHROME['free_chip_fg']};'>{label}周</span>")
+                f" color:{CHROME['free_chip_fg']};'>{label}</span>")
         return " ".join(chips)
 
     def _item_html(self, item, fg=None):
@@ -447,78 +446,8 @@ class ScheduleView(QWidget):
             f"</div>"
         )
 
-    def _elide(self, text, width, bold=False, px=10):
-        """按像素宽度截断文本并加省略号（与 HTML 中的字号对应）。"""
-        font = QFont(self.font())
-        font.setPixelSize(px)
-        font.setBold(bold)
-        return QFontMetrics(font).elidedText(
-            str(text), Qt.ElideRight, max(1, int(width)))
-
-    def _compact_item_html(self, item, fg, width,
-                           show_detail=True, show_loc=True):
-        """多课程格的紧凑单课程项：空闲周 + 课程名 + 教师 + 地点。
-
-        完整信息在整格 tooltip；按可用高度逐级裁掉教师/地点行。
-        """
-        course = item.course
-        name = course.get("kcmc") or course.get("jxbmc") or "课程"
-        if str(course.get("zxbj", "")).strip() == "是":
-            name = "免听 " + str(name)
-        teacher = str(course.get("jsmc") or "").strip()
-        jxb = str(course.get("jxbmc") or "").strip()
-        # 教学班名称较长，格内显示教师即可
-        detail = teacher or jxb
-        name = self._elide(name, width, bold=True, px=12)
-        detail = self._elide(detail, width, px=10) if detail else ""
-        locs = []
-        for loc, _weeks in item.locs:
-            loc = str(loc or "").strip()
-            if loc and loc not in locs:
-                locs.append(loc)
-        loc_text = self._elide(" / ".join(locs), width, px=10) if locs else ""
-        parts = [
-            f"<div style='color:{fg};'>",
-            f"<div style='font-size:10px; margin-bottom:1px;'>"
-            f"空闲周：{self._free_chips(item.weeks)}</div>",
-            f"<div style='font-weight:700; font-size:12px;'>"
-            f"{_esc(name)}</div>",
-        ]
-        if detail and show_detail:
-            parts.append(
-                f"<div style='font-size:10px; opacity:0.85;'>"
-                f"{_esc(detail)}</div>")
-        if loc_text and show_loc:
-            parts.append(
-                f"<div style='font-size:10px; opacity:0.8;'>"
-                f"{_esc(loc_text)}</div>")
-        parts.append("</div>")
-        return "".join(parts)
-
-    def _compact_cell_html(self, cell, fg, width, height):
-        """多课程格的紧凑渲染：按格高限制项数，避免内容撑出单元格。"""
-        items = cell.items
-        budget = max(1, height - 14 - (18 if cell.conflicted else 0))
-        # 优先保住课程门数：同一门数下再依次裁掉教师/地点行
-        for count in range(len(items), 0, -1):
-            for show_detail, show_loc in ((True, True), (True, False),
-                                          (False, True), (False, False)):
-                html = item_sep().join(
-                    self._compact_item_html(item, fg, width,
-                                            show_detail, show_loc)
-                    for item in items[:count])
-                hidden = len(items) - count
-                if hidden:
-                    html += (f"<div style='font-size:10px;"
-                             f" color:{CHROME['muted']}; margin-top:1px;'>"
-                             f"还有 {hidden} 门（右键查看）</div>")
-                if self._html_height(html, width) <= budget:
-                    return html
-        # 极端情况：一门都放不下，仍按一门显示（由 QLabel 裁剪）
-        return self._compact_item_html(items[0], fg, width, False, False)
-
     def _html_height(self, html, width):
-        """富文本在给定宽度下的高度（用于判断是否撑出单元格）。"""
+        """富文本在给定宽度下的高度（用于按内容抬高课表行高）。"""
         doc = QTextDocument()
         doc.setDefaultFont(self.font())
         doc.setHtml(html)
@@ -526,7 +455,7 @@ class ScheduleView(QWidget):
         return doc.size().height()
 
     def _cell_tooltip(self, cell):
-        """整格完整信息（紧凑显示时作为补充，含地点与被隐藏的课程）。"""
+        """整格完整信息（鼠标悬停时显示全部课程）。"""
         parts = ["⚠ 时间冲突"] if cell.conflicted else []
         for item in cell.items:
             course = item.course
@@ -546,27 +475,21 @@ class ScheduleView(QWidget):
             if locs:
                 lines.append("地点：" + " / ".join(locs))
             free = set(range(1, self._total_weeks + 1)) - item.weeks
-            lines.append("空闲周：" + _compress_weeks(free))
+            free_text = _compress_weeks(free)
+            if free_text.endswith("周"):
+                free_text = free_text[:-1]
+            lines.append("空闲周：" + free_text)
             if str(course.get("zxbj", "")).strip() == "是":
                 lines.append("免听")
             parts.append("\n".join(lines))
         return "\n\n".join(parts)
 
-    def _cell_html(self, cell, width=0, height=0):
-        """整格内容：多课程项以分隔线串联，冲突时加警示横幅。"""
+    def _cell_html(self, cell):
+        """整格内容：多课程项以空行分隔，冲突时加警示横幅。"""
         # 同一格共用一个文字色（与格底色配套），避免多门课颜色不一
         fg = cell.items[0].color[1]
-        budget = max(1, height - 14 - (18 if cell.conflicted else 0))
-        if len(cell.items) > 1 and width and height:
-            inner = self._compact_cell_html(cell, fg, width, height)
-        elif width and height:
-            full = self._item_html(cell.items[0], fg)
-            # 单门课也会因长课名/多地点撑出格：放不下时同样转紧凑格式
-            inner = (full if self._html_height(full, width) <= budget
-                     else self._compact_cell_html(cell, fg, width, height))
-        else:
-            inner = item_sep().join(
-                self._item_html(it, fg) for it in cell.items)
+        inner = item_sep().join(
+            self._item_html(it, fg) for it in cell.items)
         if cell.conflicted:
             banner = (f"<div style='color:{CHROME['conflict_fg']};"
                       f" font-weight:700;"
@@ -747,6 +670,26 @@ class ScheduleView(QWidget):
         for d in range(len(self._weekdays)):
             table.setColumnHidden(d + 1, d not in self._visible_days)
 
+        # 先按完整字体/全部信息测量每格所需高度，抬高跨节次的行高；
+        # 这样同格多门课也能完整显示，无需缩小字体或裁剪内容。
+        base_height = table.verticalHeader().defaultSectionSize()
+        row_heights = [base_height] * len(self._period_times)
+        for day in self._visible_days:
+            col = day + 1
+            text_width = max(40, table.columnWidth(col) - 13)
+            for blk in self._layout.get(day, []):
+                span = blk.end - blk.start + 1
+                if span < 1:
+                    continue
+                # +16 = 标签内边距 + 单元格留白，避免贴边
+                need = self._html_height(self._cell_html(blk), text_width) + 16
+                per_row = max(base_height, -(-int(need) // span))
+                for r in range(blk.start - 1,
+                               min(blk.end, len(row_heights))):
+                    row_heights[r] = max(row_heights[r], per_row)
+        for r, height in enumerate(row_heights):
+            table.setRowHeight(r, height)
+
         for day in self._visible_days:
             col = day + 1
             for blk in self._layout.get(day, []):
@@ -755,10 +698,7 @@ class ScheduleView(QWidget):
                 if span < 1:
                     continue
                 table.setSpan(row, col, span, 1)
-                # 多课程格按可用宽高紧凑排布，避免文字撑出单元格
-                text_width = max(40, table.columnWidth(col) - 13)
-                cell_height = span * table.verticalHeader().defaultSectionSize()
-                label = QLabel(self._cell_html(blk, text_width, cell_height))
+                label = QLabel(self._cell_html(blk))
                 label.setWordWrap(True)
                 label.setAlignment(Qt.AlignLeft | Qt.AlignTop)
                 label.setStyleSheet(
