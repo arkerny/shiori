@@ -19,8 +19,8 @@ _DEFAULT_CHROME = {
     "gridline": "#E3E8EE",      # 表格网格线 / 表头边框
     "separator": "#D8DEE6",     # 单元格内分隔虚线 / 禁用按钮底色
     # 文字
-    "text": "#2C3440",          # 主文字（兼作主按钮底色）
-    "text_hover": "#3A4456",    # 主按钮悬停底色
+    "text": "#2C3440",          # 主文字（表格/输入框）
+    "text_hover": "#3A4456",    # 旧版深色按钮悬停色（保留兼容）
     "muted": "#8A94A6",         # 弱化说明文字（节次列等）
     "status": "#888888",        # 状态栏文字
     # 交互
@@ -130,12 +130,17 @@ def _global_stylesheet():
         color:{CHROME['text']}; border:1px solid {CHROME['gridline']};
         selection-background-color:{CHROME['select_bg']};
         selection-color:{CHROME['select_fg']}; }}
-    QPushButton {{ background:{CHROME['text']}; color:{CHROME['surface']};
-        border:none; border-radius:6px; padding:6px 16px; font-size:12px; }}
-    QPushButton:hover {{ background:{CHROME['text_hover']}; }}
-    QPushButton:pressed {{ background:{CHROME['text_hover']}; }}
-    QPushButton:disabled {{ background:{CHROME['separator']};
-                            color:{CHROME['muted']}; }}
+    QPushButton {{ background:{CHROME['surface']}; color:{CHROME['text']};
+        border:1px solid {CHROME['separator']}; border-radius:6px;
+        padding:4px 14px; font-size:12px; }}
+    QPushButton:default {{ color:{CHROME['accent']};
+        border-color:{CHROME['accent']}; font-weight:600; }}
+    QPushButton:hover {{ background:{CHROME['header_bg']};
+        border-color:{CHROME['accent_light']}; }}
+    QPushButton:pressed {{ background:{CHROME['select_bg']};
+        border-color:{CHROME['accent']}; }}
+    QPushButton:disabled {{ background:{CHROME['header_bg']};
+        color:{CHROME['muted']}; border-color:{CHROME['gridline']}; }}
     QGroupBox {{ border:1px solid {CHROME['gridline']}; border-radius:6px;
                  margin-top:12px; }}
     QGroupBox::title {{ subcontrol-origin:margin; left:10px; padding:0 4px;

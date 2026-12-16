@@ -328,23 +328,19 @@ class ScheduleView(QWidget):
         self.killcourse_button.setToolTip(
             "把当前选课状态导出为 KillCourse 可导入的 config.json"
             "（含明文账号密码/授权码，请勿分享）")
-        self.killcourse_button.setStyleSheet(
-            f"QPushButton {{ background:{CHROME['surface']};"
-            f" color:{CHROME['text']};"
-            f" border:1px solid {CHROME['separator']};"
-            f" border-radius:6px; padding:6px 12px; font-size:12px; }}"
-            f"QPushButton:hover {{ background:{CHROME['header_bg']}; }}"
-        )
         self.killcourse_button.clicked.connect(self._export_killcourse)
         self._stats_layout.addWidget(self.killcourse_button)
 
         self.export_button = QPushButton("导出课表")
         self.export_button.setCursor(Qt.PointingHandCursor)
         self.export_button.setStyleSheet(
-            f"QPushButton {{ background:{CHROME['text']};"
-            f" color:{CHROME['surface']}; border:none;"
-            f" border-radius:6px; padding:6px 16px; font-size:12px; }}"
-            f"QPushButton:hover {{ background:{CHROME['text_hover']}; }}"
+            f"QPushButton {{ background:{CHROME['surface']};"
+            f" color:{CHROME['accent']};"
+            f" border:1px solid {CHROME['accent']};"
+            f" border-radius:6px; padding:4px 16px;"
+            f" font-size:12px; font-weight:600; }}"
+            f"QPushButton:hover {{ background:{CHROME['select_bg']}; }}"
+            f"QPushButton:pressed {{ background:{CHROME['select_bg']}; }}"
         )
         self.export_button.clicked.connect(self._export)
         self._stats_layout.addWidget(self.export_button)
