@@ -333,45 +333,50 @@ class ScheduleView(QWidget):
         self._stats_layout.addStretch()
         self._stats_layout.addWidget(self.label_credit_over)
 
-        # 导出 KillCourse 配置（明文，导出前会弹“请勿分享”提醒）
-        self.killcourse_button = QPushButton("导出 KillCourse 配置")
-        self.killcourse_button.setCursor(Qt.PointingHandCursor)
-        self.killcourse_button.setToolTip(
-            "把当前选课状态导出为 KillCourse 可导入的 config.json"
-            "（含明文账号密码/授权码，请勿分享）")
-        self.killcourse_button.clicked.connect(self._export_killcourse)
-        self._stats_layout.addWidget(self.killcourse_button)
+        # 导出下拉：课表图片 / KillCourse 配置（在选课发射左侧）
+        self.export_menu = QMenu(self)
+        action_image = self.export_menu.addAction("导出课表图片")
+        action_image.triggered.connect(self._export)
+        action_killcourse = self.export_menu.addAction("导出 KillCourse 配置")
+        action_killcourse.triggered.connect(self._export_killcourse)
+        self.export_menu_button = QPushButton("导出为 ▾")
+        self.export_menu_button.setCursor(Qt.PointingHandCursor)
+        self.export_menu_button.setToolTip(
+            "导出课表图片，或导出 KillCourse 配置")
+        self.export_menu_button.setMenu(self.export_menu)
+        self.export_menu_button.setStyleSheet(
+            f"QPushButton {{ background:{CHROME['surface']};"
+            f" color:{CHROME['text']};"
+            f" border:1px solid {CHROME['separator']};"
+            f" border-radius:6px; padding:4px 12px; font-size:12px; }}"
+            f"QPushButton:hover {{ background:{CHROME['header_bg']};"
+            f" border-color:{CHROME['accent_light']}; }}"
+            f"QPushButton:pressed {{ background:{CHROME['select_bg']}; }}"
+            f"QPushButton::menu-indicator {{ image:none; width:0px; }}"
+        )
+        self._stats_layout.addWidget(self.export_menu_button)
 
-        self.launch_button = QPushButton("选课发射")
+        # 选课发射：红色导弹式按钮，固定在最右上角
+        self.launch_button = QPushButton("🚀 选课发射")
         self.launch_button.setCursor(Qt.PointingHandCursor)
         self.launch_button.setToolTip(
             "把 KillCourse 配置覆写到程序目录并启动 KillCourse")
+        self.launch_button.setFixedHeight(26)
         self.launch_button.setStyleSheet(
-            f"QPushButton {{ background:{CHROME['accent']};"
-            f" color:#FFFFFF; border:1px solid {CHROME['accent']};"
-            f" border-radius:6px; padding:4px 16px;"
-            f" font-size:12px; font-weight:600; }}"
-            f"QPushButton:hover {{ background:{CHROME['select_bg']};"
-            f" color:{CHROME['accent']}; }}"
-            f"QPushButton:pressed {{ background:{CHROME['select_bg']};"
-            f" color:{CHROME['accent']}; }}"
+            f"QPushButton {{ background:qlineargradient(x1:0, y1:0,"
+            f" x2:0, y2:1, stop:0 {CHROME['launch_hover']},"
+            f" stop:1 {CHROME['launch_bg']});"
+            f" color:#FFFFFF; border:1px solid {CHROME['launch_dark']};"
+            f" border-radius:13px; padding:3px 18px;"
+            f" font-size:12px; font-weight:700; }}"
+            f"QPushButton:hover {{ background:{CHROME['launch_hover']}; }}"
+            f"QPushButton:pressed {{ background:{CHROME['launch_dark']}; }}"
+            f"QPushButton:disabled {{ background:{CHROME['separator']};"
+            f" color:{CHROME['muted']};"
+            f" border-color:{CHROME['gridline']}; }}"
         )
         self.launch_button.clicked.connect(self._launch_killcourse)
         self._stats_layout.addWidget(self.launch_button)
-
-        self.export_button = QPushButton("导出课表")
-        self.export_button.setCursor(Qt.PointingHandCursor)
-        self.export_button.setStyleSheet(
-            f"QPushButton {{ background:{CHROME['surface']};"
-            f" color:{CHROME['accent']};"
-            f" border:1px solid {CHROME['accent']};"
-            f" border-radius:6px; padding:4px 16px;"
-            f" font-size:12px; font-weight:600; }}"
-            f"QPushButton:hover {{ background:{CHROME['select_bg']}; }}"
-            f"QPushButton:pressed {{ background:{CHROME['select_bg']}; }}"
-        )
-        self.export_button.clicked.connect(self._export)
-        self._stats_layout.addWidget(self.export_button)
         return bar
 
     def _create_timetable(self):
@@ -1157,7 +1162,7 @@ class ScheduleView(QWidget):
         # 导出前触发一次个人课表在线更新（由主窗口异步执行，不阻塞导出）
         self.export_started.emit()
         path, _ = QFileDialog.getSaveFileName(
-            self, "导出课表", "课表.png", "PNG 图片 (*.png)")
+            self, "导出课表图片", "课表.png", "PNG 图片 (*.png)")
         if not path:
             return
         if not path.lower().endswith(".png"):
@@ -1173,8 +1178,8 @@ class ScheduleView(QWidget):
 
     def _start_export(self, image, path):
         """在后台线程完成 PNG 编码，避免阻塞 UI。进度条保持不确定模式。"""
-        self.export_button.setEnabled(False)
-        self.export_button.setText("导出中…")
+        self.export_menu_button.setEnabled(False)
+        self.export_menu_button.setText("导出中…")
         self._export_worker = _ExportWorker(image, path)
         self._export_thread = QThread()
         self._export_worker.moveToThread(self._export_thread)
@@ -1186,8 +1191,8 @@ class ScheduleView(QWidget):
         self._export_thread.start()
 
     def _on_export_done(self, path):
-        self.export_button.setEnabled(True)
-        self.export_button.setText("导出课表")
+        self.export_menu_button.setEnabled(True)
+        self.export_menu_button.setText("导出为 ▾")
         self._set_export_status(False, "已导出：" + path if path else "导出失败")
 
     # ---- 表格 -> 高分辨率 QImage ----

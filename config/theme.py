@@ -31,6 +31,10 @@ _DEFAULT_CHROME = {
     "accent_light": "#7BA6FF",  # 强调色渐变浅端
     "ok": "#4CAF50",            # 连接正常
     "danger": "#B42318",        # 连接断开 / 错误
+    # 选课发射按钮（导弹发射效果）
+    "launch_bg": "#B42318",
+    "launch_hover": "#D9362B",
+    "launch_dark": "#8E1B12",
     # 语义底色
     "conflict_bg": "#FDECEA",   # 冲突格底色
     "conflict_fg": "#B42318",   # 冲突警示文字
