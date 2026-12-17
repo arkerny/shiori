@@ -1,6 +1,6 @@
 import copy
 import logging
-from datetime import datetime
+from pathlib import Path
 
 from PySide6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QTabWidget,
                                QWidget, QFormLayout, QGroupBox, QLineEdit,
@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QTabWidget,
                                QDialogButtonBox, QListWidget, QListWidgetItem,
                                QGridLayout, QLabel, QTimeEdit, QScrollArea,
                                QFrame, QAbstractSpinBox, QApplication,
-                               QMessageBox)
+                               QMessageBox, QFileDialog)
 from PySide6.QtCore import Qt, Signal, QTime, QObject, QEvent
 
 from config.app_config import AppConfig
@@ -468,10 +468,34 @@ class SettingsDialog(QDialog):
         tab_layout = QVBoxLayout(tab)
 
         intro = QLabel(
-            "以下配置仅用于导出 KillCourse 的 config.json；账号、学年学期和"
-            "课程仍取自「教务系统」页与当前已选课程。")
+            "以下配置用于导出 / 发射 KillCourse。抢课时间在导出或点按"
+            "「选课发射」时弹窗填写；账号、学年学期和课程仍取自"
+            "「教务系统」页与当前已选课程。")
         intro.setWordWrap(True)
         tab_layout.addWidget(intro)
+
+        dir_group = QGroupBox("程序目录")
+        dir_form = QFormLayout(dir_group)
+        dir_row = QWidget()
+        dir_layout = QHBoxLayout(dir_row)
+        dir_layout.setContentsMargins(0, 0, 0, 0)
+        dir_layout.setSpacing(8)
+        self.edit_killcourse_dir = QLineEdit(str(kc.get("dir", "")))
+        self.edit_killcourse_dir.setPlaceholderText(
+            "KillCourse 可执行文件所在目录（选课发射会把 config.json 写到这里）")
+        self.button_killcourse_browse = QPushButton("浏览…")
+        self.button_killcourse_browse.setCursor(Qt.PointingHandCursor)
+        self.button_killcourse_browse.clicked.connect(
+            self._browse_killcourse_dir)
+        dir_layout.addWidget(self.edit_killcourse_dir, 1)
+        dir_layout.addWidget(self.button_killcourse_browse)
+        dir_form.addRow("KillCourse 目录", dir_row)
+        dir_hint = QLabel(
+            "目录中需包含 KillCourse 可执行文件（HDU-KillCourse / "
+            "KillCourse 等）；选课发射会覆写其中的 config.json 并启动程序。")
+        dir_hint.setWordWrap(True)
+        dir_form.addRow("", dir_hint)
+        tab_layout.addWidget(dir_group)
 
         request_group = QGroupBox("请求")
         request_form = QFormLayout(request_group)
@@ -481,17 +505,6 @@ class SettingsDialog(QDialog):
             "KillCourse 请求使用的 User-Agent；留空时由 KillCourse 自动生成")
         request_form.addRow("User-Agent", self.edit_killcourse_ua)
         tab_layout.addWidget(request_group)
-
-        select_group = QGroupBox("选课")
-        select_form = QFormLayout(select_group)
-        self.edit_killcourse_start_time = QLineEdit(
-            str(kc.get("start_time", "")))
-        self.edit_killcourse_start_time.setPlaceholderText(
-            "YYYY-MM-DD HH:MM:SS（留空 = 当前时间）")
-        self.edit_killcourse_start_time.setToolTip(
-            "KillCourse 开始选/退课的时间；留空时导出使用当前时间")
-        select_form.addRow("开始时间", self.edit_killcourse_start_time)
-        tab_layout.addWidget(select_group)
 
         wait_group = QGroupBox("蹲课")
         wait_form = QFormLayout(wait_group)
@@ -536,13 +549,20 @@ class SettingsDialog(QDialog):
         tab_layout.addWidget(smtp_group)
 
         note = QLabel(
-            "导出的 KillCourse 配置为明文，SMTP 授权码也会明文写入；"
-            "请勿分享导出的 config.json。")
+            "导出 / 发射的 KillCourse 配置为明文，SMTP 授权码也会明文写入；"
+            "请勿分享 config.json。")
         note.setWordWrap(True)
         tab_layout.addWidget(note)
 
         tab_layout.addStretch()
         return tab
+
+    def _browse_killcourse_dir(self):
+        initial = self.edit_killcourse_dir.text().strip() or str(Path.home())
+        path = QFileDialog.getExistingDirectory(
+            self, "选择 KillCourse 目录", initial)
+        if path:
+            self.edit_killcourse_dir.setText(path)
 
     def _create_columns_tab(self) -> QWidget:
         tab = QWidget()
@@ -787,18 +807,7 @@ class SettingsDialog(QDialog):
         super().accept()
 
     def _validate_killcourse(self):
-        """校验 KillCourse 页：开始时间格式与启用邮件时的必填项。"""
-        start_time = self.edit_killcourse_start_time.text().strip()
-        if start_time:
-            try:
-                datetime.strptime(start_time, "%Y-%m-%d %H:%M:%S")
-            except ValueError:
-                QMessageBox.warning(
-                    self, "KillCourse 开始时间格式错误",
-                    "开始时间请使用 YYYY-MM-DD HH:MM:SS 格式，"
-                    "或留空让导出时使用当前时间。")
-                return False
-
+        """校验 KillCourse 页：启用邮件时的必填项。"""
         if self.check_killcourse_smtp_enabled.isChecked():
             missing = [
                 label for label, edit in (
@@ -851,8 +860,9 @@ class SettingsDialog(QDialog):
                           "route": self.edit_route.text()}
 
         kc = data.setdefault("killcourse", {})
+        kc["dir"] = self.edit_killcourse_dir.text().strip()
         kc["user_agent"] = self.edit_killcourse_ua.text()
-        kc["start_time"] = self.edit_killcourse_start_time.text().strip()
+        kc.pop("start_time", None)  # 抢课时间改为导出/发射时弹窗配置
         kc["wait_course"] = {
             "interval": self.spin_killcourse_wait_interval.value(),
             "enabled": self.check_killcourse_wait_enabled.isChecked(),

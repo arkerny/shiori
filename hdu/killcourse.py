@@ -10,8 +10,9 @@ KillCourse 可直接导入的配置：
   （教务已选、本地未选）写 "0"；先写退课再写选课，方便换课时先腾出
   学分/容量。
 - 学年学期前缀不匹配的课程会被跳过，否则 KillCourse 校验会拒绝整份配置。
-- KillCourse 独有项（UA、开始时间、蹲课、邮件通知）取自 config.json 的
-  killcourse 分区；UA 默认为空，由 KillCourse 自行生成。
+- KillCourse 独有项（UA、蹲课、邮件通知、程序目录）取自 config.json 的
+  killcourse 分区；UA 默认为空，由 KillCourse 自行生成。抢课开始时间
+  不落配置，由导出/选课发射弹窗传入。
 
 关于明文：按需求，导出文件不加密。KillCourse 首次读取时会识别明文凭据
 并自动加密回写（见其 config/secret.go），因此导出侧无需加密。这也意味着
@@ -174,11 +175,13 @@ def build_course_actions(selected_courses, jiaowu_courses, xuenian, xueqi,
 
 
 def build_config(app_config, selected_courses, jiaowu_courses=None,
-                 conflict_keys=None):
+                 conflict_keys=None, start_time=None):
     """把 shiori 配置 + 选课状态转换为 KillCourse config。
 
     返回 (config_dict, stats)。stats 含 select / drop / skipped /
     conflict / account_ready，供 UI 在导出前提示用户。
+    start_time 为导出/发射弹窗选定的开始时间；None 时兼容读取旧配置，
+    空串表示立即开始（导出时取当前时间）。
     学年/学期非法时抛 KillCourseExportError。
     """
     hdu = app_config.hdu or {}
@@ -210,6 +213,8 @@ def build_config(app_config, selected_courses, jiaowu_courses=None,
 
     wait = killcourse.get("wait_course") or {}
     smtp = killcourse.get("smtp_email") or {}
+    start_value = (start_time if start_time is not None
+                   else killcourse.get("start_time"))
 
     config = {
         "cas_login": {
@@ -243,7 +248,7 @@ def build_config(app_config, selected_courses, jiaowu_courses=None,
             "to": _text(smtp.get("to")),
             "enabled": "1" if smtp.get("enabled") else "0",
         },
-        "start_time": _export_start_time(killcourse.get("start_time")),
+        "start_time": _export_start_time(start_value),
     }
     stats = {
         "select": sum(1 for v in actions.values() if v == "1"),

@@ -119,7 +119,7 @@ def _global_stylesheet():
                             color:{CHROME['select_fg']}; }}
     QMenu::separator {{ height:1px; background:{CHROME['gridline']};
                         margin:4px 8px; }}
-    QLineEdit, QSpinBox, QTimeEdit, QComboBox {{
+    QLineEdit, QSpinBox, QTimeEdit, QDateTimeEdit, QComboBox {{
         background:{CHROME['surface']}; color:{CHROME['text']};
         border:1px solid {CHROME['gridline']}; border-radius:4px;
         padding:3px 8px;

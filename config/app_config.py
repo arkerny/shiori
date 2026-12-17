@@ -72,7 +72,8 @@ DEFAULT_CONFIG = {
         # 与 course 映射仍取自 hdu 分区和当前已选课程，这里只放 KillCourse
         # 独有项。导出的 config.json 为明文，SMTP 授权码也会明文写入。
         "user_agent": "",        # 空 = 由 KillCourse 自动生成
-        "start_time": "",        # 空 = 导出时取当前时间；YYYY-MM-DD HH:MM:SS
+        "dir": "",               # KillCourse 程序目录（含可执行文件），选课发射用
+        # 抢课开始时间不在此配置：导出/选课发射时弹窗单独填写
         "wait_course": {
             "interval": 60,      # 蹲课查询间隔（秒）
             "enabled": False,    # 是否启用蹲课
