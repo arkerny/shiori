@@ -1,10 +1,8 @@
 import logging
 from pathlib import Path
 
-from PySide6.QtCore import (QObject, QPoint, Qt, QThread, QTimer, QUrl,
-                            Signal)
-from PySide6.QtGui import (QAction, QColor, QDesktopServices, QImage,
-                           QPainter, QTextDocument)
+from PySide6.QtCore import QObject, QPoint, Qt, QThread, Signal
+from PySide6.QtGui import QAction, QColor, QImage, QPainter, QTextDocument
 from PySide6.QtWidgets import (QApplication, QFileDialog, QFrame, QHBoxLayout,
                                QHeaderView, QLabel, QMenu, QPushButton,
                                QMessageBox, QSizePolicy, QTableWidget,
@@ -13,9 +11,9 @@ from PySide6.QtWidgets import (QApplication, QFileDialog, QFrame, QHBoxLayout,
 from config.theme import (CHROME, COURSE_COLORS, SEGMENT_RE, item_sep)
 from data.course_loader import load_courses_from_file
 from hdu.killcourse import KillCourseExportError, build_config, save_config
-from hdu.killcourse_launch import (KillCourseLaunchError, find_executable,
-                                   launch, read_log_tail, read_url)
+from hdu.killcourse_launch import KillCourseLaunchError, find_executable
 from ui.course_actions import add_copy_actions
+from ui.killcourse_console import KillCourseConsole
 from ui.killcourse_dialog import KillCourseTimeDialog
 
 logger = logging.getLogger(__name__)
@@ -280,12 +278,7 @@ class ScheduleView(QWidget):
         self._conflicts = 0
         self._export_thread = None  # 后台 PNG 编码线程（退出前需 wait）
         self._export_worker = None
-        self._launch_proc = None    # 已启动的 KillCourse 进程
-        self._launch_log = None     # 本次启动日志
-        self._launch_polls = 0
-        self._launch_timer = QTimer(self)
-        self._launch_timer.setSingleShot(True)
-        self._launch_timer.timeout.connect(self._poll_killcourse_url)
+        self._killcourse_console = None  # 运行中的 KillCourse 日志窗口
         self.init_ui()
 
     # ---- UI ----
@@ -339,7 +332,7 @@ class ScheduleView(QWidget):
         action_image.triggered.connect(self._export)
         action_killcourse = self.export_menu.addAction("导出 KillCourse 配置")
         action_killcourse.triggered.connect(self._export_killcourse)
-        self.export_menu_button = QPushButton("导出为 ▾")
+        self.export_menu_button = QPushButton("导出 ▾")
         self.export_menu_button.setCursor(Qt.PointingHandCursor)
         self.export_menu_button.setToolTip(
             "导出课表图片，或导出 KillCourse 配置")
@@ -1003,7 +996,7 @@ class ScheduleView(QWidget):
             return
         directory = Path(dir_text).expanduser()
         try:
-            find_executable(directory)
+            executable = find_executable(directory)
         except KillCourseLaunchError as e:
             QMessageBox.warning(self, "无法启动 KillCourse", str(e))
             return
@@ -1028,87 +1021,19 @@ class ScheduleView(QWidget):
                 self, "发射失败", f"无法写入配置：\n{target}\n{e}")
             return
 
-        log_path = self._killcourse_log_path()
-        try:
-            proc, exe, log_used = launch(directory, log_path)
-        except KillCourseLaunchError as e:
-            logger.error("启动 KillCourse 失败：%s", e)
-            QMessageBox.critical(self, "发射失败", str(e))
-            return
-
-        self._launch_proc = proc
-        self._launch_log = log_used
-        self._launch_polls = 0
+        start_label = start_time or "立即开始（当前时间）"
+        self._killcourse_console = KillCourseConsole(
+            self, directory, executable, start_label)
+        self._killcourse_console.closed.connect(
+            self._on_killcourse_console_closed)
         self.launch_button.setEnabled(False)
-        self._set_export_status(
-            False, f"KillCourse 已启动：{exe.name}，正在读取访问地址…")
-        self._launch_timer.start(1200)
+        self._set_export_status(False, "KillCourse 已启动，日志窗口已打开")
+        self._killcourse_console.show()
 
-    def _killcourse_log_path(self):
-        log_file = str(self._config.log.get("file", "logs/shiori.log"))
-        return Path(log_file).parent / "killcourse-launch.log"
-
-    def _poll_killcourse_url(self):
-        log_path = self._launch_log
-        if log_path is None:
-            return
-        url = read_url(log_path)
-        if url:
-            self._finish_killcourse_launch()
-            self._set_export_status(False, "KillCourse 已启动")
-            self._show_killcourse_launched(url, log_path)
-            return
-        proc = self._launch_proc
-        if proc is not None and proc.poll() is not None:
-            self._finish_killcourse_launch()
-            self._set_export_status(False, "KillCourse 启动后退出，请查看日志")
-            self._show_killcourse_launch_failed(log_path)
-            return
-        self._launch_polls += 1
-        if self._launch_polls >= 5:
-            self._finish_killcourse_launch()
-            self._set_export_status(
-                False, "KillCourse 已启动，但未读取到访问地址")
-            self._show_killcourse_launched("", log_path)
-            return
-        self._launch_timer.start(1200)
-
-    def _finish_killcourse_launch(self):
-        self._launch_log = None
-        self._launch_proc = None
+    def _on_killcourse_console_closed(self):
+        self._killcourse_console = None
         self.launch_button.setEnabled(True)
-
-    def _show_killcourse_launched(self, url, log_path):
-        box = QMessageBox(self)
-        box.setIcon(QMessageBox.Information)
-        box.setWindowTitle("KillCourse 已启动")
-        box.setText("KillCourse 已启动")
-        if url:
-            box.setInformativeText(
-                f"访问地址：\n{url}\n\n"
-                "该地址包含访问令牌，请勿分享。")
-            open_button = box.addButton("打开配置页面",
-                                        QMessageBox.AcceptRole)
-            box.addButton("关闭", QMessageBox.RejectRole)
-            box.exec()
-            if box.clickedButton() is open_button:
-                QDesktopServices.openUrl(QUrl(url))
-        else:
-            box.setInformativeText(
-                "已启动 KillCourse，但暂未读取到访问地址。\n"
-                f"请查看启动日志：{log_path}")
-            box.exec()
-
-    def _show_killcourse_launch_failed(self, log_path):
-        tail = read_log_tail(log_path, 20)
-        box = QMessageBox(self)
-        box.setIcon(QMessageBox.Warning)
-        box.setWindowTitle("KillCourse 启动失败")
-        box.setText("KillCourse 启动后立即退出，请检查程序与配置。")
-        box.setInformativeText(f"启动日志：{log_path}")
-        if tail:
-            box.setDetailedText(tail)
-        box.exec()
+        self._set_export_status(False, "KillCourse 已结束")
 
     # ---- 导出（PNG，直接渲染 QTableWidget）----
 
@@ -1117,8 +1042,13 @@ class ScheduleView(QWidget):
         线程结束后 finished -> deleteLater 可能已删掉 C++ 对象，此时 Python
         侧仍持有失效包装器，调用任意方法会抛 RuntimeError，需安全处理。
         """
-        if getattr(self, "_launch_timer", None) is not None:
-            self._launch_timer.stop()
+        console = self._killcourse_console
+        if console is not None:
+            self._killcourse_console = None
+            try:
+                console.stop_and_close()
+            except RuntimeError:
+                pass
         thread = self._export_thread
         if thread is None:
             return
@@ -1192,7 +1122,7 @@ class ScheduleView(QWidget):
 
     def _on_export_done(self, path):
         self.export_menu_button.setEnabled(True)
-        self.export_menu_button.setText("导出为 ▾")
+        self.export_menu_button.setText("导出 ▾")
         self._set_export_status(False, "已导出：" + path if path else "导出失败")
 
     # ---- 表格 -> 高分辨率 QImage ----
