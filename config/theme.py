@@ -1,6 +1,8 @@
 import re
 
+from PySide6.QtCore import QEvent, QObject, Qt
 from PySide6.QtGui import QColor, QPalette
+from PySide6.QtWidgets import QMenu, QWidget
 
 # 呈现主题与解析常量。
 #
@@ -123,8 +125,7 @@ def _global_stylesheet():
     QMenu {{ background:{CHROME['surface']}; color:{CHROME['text']};
              border:1px solid {CHROME['gridline']};
              border-radius:{COMPONENT_RADIUS}px; padding:4px; }}
-    QMenu::item {{ padding:4px 24px;
-                   border-radius:{COMPONENT_RADIUS}px; }}
+    QMenu::item {{ padding:4px 24px; border-radius:0; }}
     QMenu::item:selected {{ background:{CHROME['select_bg']};
                             color:{CHROME['select_fg']}; }}
     QMenu::separator {{ height:1px; background:{CHROME['gridline']};
@@ -207,6 +208,25 @@ def _global_stylesheet():
     """
 
 
+class _PopupPolishFilter(QObject):
+    """让 QMenu / QToolTip 的 QSS 圆角真正生效。
+
+    这两类弹出窗口默认使用不透明原生窗口，QSS 的 border-radius 只会
+    在方形窗口内部画一个圆角背景，四角仍会露出方角。开启半透明窗口
+    后，圆角外的区域才会真正透明。
+    """
+
+    def eventFilter(self, obj, event):
+        if event.type() not in (QEvent.Polish, QEvent.Show):
+            return False
+        if not isinstance(obj, QWidget):
+            return False
+        if isinstance(obj, QMenu) or obj.windowType() == Qt.ToolTip:
+            obj.setAttribute(Qt.WA_TranslucentBackground, True)
+            obj.setAttribute(Qt.WA_NoSystemBackground, True)
+        return False
+
+
 def apply_app_theme(app):
     """把主题全局应用到 QApplication：Fusion 风格 + 固定调色板 + 全局样式表。
 
@@ -243,3 +263,7 @@ def apply_app_theme(app):
 
     app.setPalette(palette)
     app.setStyleSheet(_global_stylesheet())
+    if getattr(app, "_shiori_popup_filter", None) is None:
+        popup_filter = _PopupPolishFilter(app)
+        app.installEventFilter(popup_filter)
+        app._shiori_popup_filter = popup_filter
