@@ -14,6 +14,7 @@ from data.selection_store import (apply_audit_marks, load_selected_courses,
                                   save_selected_courses)
 from ui import search as search_logic
 from ui.course_actions import add_copy_actions
+from ui.rounded import apply_rounded_corners
 
 logger = logging.getLogger(__name__)
 
@@ -229,6 +230,7 @@ class CourseView(QWidget):
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Interactive)
         self.table.horizontalHeader().setDefaultSectionSize(self._default_col_width())
         self.table.verticalHeader().setVisible(False)
+        apply_rounded_corners(self.table)
 
         main_layout.addWidget(self.table)
 

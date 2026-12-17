@@ -177,6 +177,7 @@ def _global_stylesheet():
     QTableCornerButton::section {{ background:{CHROME['header_bg']};
                                    border:none; }}
     QTableWidget {{ background:{CHROME['surface']}; color:{CHROME['text']};
+        border-radius:{COMPONENT_RADIUS}px;
         gridline-color:{CHROME['gridline']};
         alternate-background-color:{CHROME['alt_row']};
         selection-background-color:{CHROME['select_bg']};

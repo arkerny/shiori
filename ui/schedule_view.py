@@ -16,6 +16,7 @@ from hdu.killcourse_launch import KillCourseLaunchError, find_executable
 from ui.course_actions import add_copy_actions
 from ui.killcourse_console import KillCourseConsole
 from ui.killcourse_dialog import KillCourseTimeDialog
+from ui.rounded import apply_rounded_corners
 
 logger = logging.getLogger(__name__)
 
@@ -402,7 +403,8 @@ class ScheduleView(QWidget):
 
         table.setStyleSheet(
             f"QTableWidget {{ gridline-color:{CHROME['gridline']};"
-            f" background:{CHROME['surface']}; border:none; }}"
+            f" background:{CHROME['surface']}; border:none;"
+            f" border-radius:{COMPONENT_RADIUS}px; }}"
             "QTableWidget::item { padding:2px; }"
             f"QHeaderView::section {{ background:{CHROME['header_bg']};"
             f" color:{CHROME['text']};"
@@ -415,6 +417,7 @@ class ScheduleView(QWidget):
         # 右键复制课程信息
         table.setContextMenuPolicy(Qt.CustomContextMenu)
         table.customContextMenuRequested.connect(self._show_cell_menu)
+        apply_rounded_corners(table)
         return table
 
     def _fill_period_column(self, table):

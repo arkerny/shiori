@@ -4,9 +4,10 @@ from PySide6.QtWidgets import (QWidget, QHBoxLayout, QVBoxLayout, QTableWidget,
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QBrush, QColor, QAction
 
-from config.theme import CHROME
+from config.theme import CHROME, COMPONENT_RADIUS
 from data.course_loader import load_courses_from_file
 from ui.course_actions import add_copy_actions
+from ui.rounded import apply_rounded_corners
 
 
 class InfoPanelView(QWidget):
@@ -44,13 +45,15 @@ class InfoPanelView(QWidget):
         self.info_table.setShowGrid(True)
         self.info_table.setStyleSheet(
             f"QTableWidget {{ background:{CHROME['surface']}; border:none;"
-            f" gridline-color:{CHROME['gridline']}; }}"
+            f" gridline-color:{CHROME['gridline']};"
+            f" border-radius:{COMPONENT_RADIUS}px; }}"
             f"QHeaderView::section {{ background:{CHROME['header_bg']};"
             f" color:{CHROME['text']}; border:none;"
             f" border-right:1px solid {CHROME['gridline']};"
             f" border-bottom:1px solid {CHROME['gridline']};"
             f" padding:6px; font-weight:600; }}"
         )
+        apply_rounded_corners(self.info_table)
         # 右键复制：课程 / 教学班名称 / 说明
         self.info_table.setContextMenuPolicy(Qt.CustomContextMenu)
         self.info_table.customContextMenuRequested.connect(self._show_context_menu)
