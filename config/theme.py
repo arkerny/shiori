@@ -72,6 +72,9 @@ _DEFAULT_COURSE_COLORS = [
 CHROME = dict(_DEFAULT_CHROME)
 COURSE_COLORS = [tuple(pair) for pair in _DEFAULT_COURSE_COLORS]
 
+# 统一组件圆角（px）：按钮、输入框、菜单、标签页、日志面板等
+COMPONENT_RADIUS = 6
+
 # sksj 分段正则（匹配数据源格式：星期X第N-M节{周次}）
 SEGMENT_RE = re.compile(
     r"星期([一二三四五六日])第([\d,\-]+)节\{([^}]*)\}"
@@ -115,27 +118,33 @@ def _global_stylesheet():
     QStatusBar::item {{ border:none; }}
     QSplitter::handle {{ background:{CHROME['window']}; }}
     QToolTip {{ background:{CHROME['surface']}; color:{CHROME['text']};
-                border:1px solid {CHROME['muted']}; padding:2px 6px; }}
+                border:1px solid {CHROME['muted']};
+                border-radius:{COMPONENT_RADIUS}px; padding:2px 6px; }}
     QMenu {{ background:{CHROME['surface']}; color:{CHROME['text']};
-             border:1px solid {CHROME['gridline']}; padding:4px; }}
-    QMenu::item {{ padding:4px 24px; border-radius:4px; }}
+             border:1px solid {CHROME['gridline']};
+             border-radius:{COMPONENT_RADIUS}px; padding:4px; }}
+    QMenu::item {{ padding:4px 24px;
+                   border-radius:{COMPONENT_RADIUS}px; }}
     QMenu::item:selected {{ background:{CHROME['select_bg']};
                             color:{CHROME['select_fg']}; }}
     QMenu::separator {{ height:1px; background:{CHROME['gridline']};
                         margin:4px 8px; }}
     QLineEdit, QSpinBox, QTimeEdit, QDateTimeEdit, QComboBox {{
         background:{CHROME['surface']}; color:{CHROME['text']};
-        border:1px solid {CHROME['gridline']}; border-radius:4px;
+        border:1px solid {CHROME['gridline']};
+        border-radius:{COMPONENT_RADIUS}px;
         padding:3px 8px;
         selection-background-color:{CHROME['select_bg']};
         selection-color:{CHROME['select_fg']}; }}
     QComboBox::drop-down {{ border:none; }}
     QComboBox QAbstractItemView {{ background:{CHROME['surface']};
         color:{CHROME['text']}; border:1px solid {CHROME['gridline']};
+        border-radius:{COMPONENT_RADIUS}px;
         selection-background-color:{CHROME['select_bg']};
         selection-color:{CHROME['select_fg']}; }}
     QPushButton {{ background:{CHROME['surface']}; color:{CHROME['text']};
-        border:1px solid {CHROME['separator']}; border-radius:6px;
+        border:1px solid {CHROME['separator']};
+        border-radius:{COMPONENT_RADIUS}px;
         padding:4px 14px; font-size:12px; }}
     QPushButton:default {{ color:{CHROME['accent']};
         border-color:{CHROME['accent']}; font-weight:600; }}
@@ -145,15 +154,19 @@ def _global_stylesheet():
         border-color:{CHROME['accent']}; }}
     QPushButton:disabled {{ background:{CHROME['header_bg']};
         color:{CHROME['muted']}; border-color:{CHROME['gridline']}; }}
-    QGroupBox {{ border:1px solid {CHROME['gridline']}; border-radius:6px;
+    QGroupBox {{ border:1px solid {CHROME['gridline']};
+                 border-radius:{COMPONENT_RADIUS}px;
                  margin-top:12px; }}
     QGroupBox::title {{ subcontrol-origin:margin; left:10px; padding:0 4px;
                         color:{CHROME['text']}; font-weight:600; }}
-    QTabWidget::pane {{ border:1px solid {CHROME['gridline']}; }}
+    QTabWidget::pane {{ border:1px solid {CHROME['gridline']};
+        border-radius:{COMPONENT_RADIUS}px;
+        border-top-left-radius:0; border-top-right-radius:0; }}
     QTabBar::tab {{ background:{CHROME['header_bg']}; color:{CHROME['text']};
         padding:6px 16px; margin-right:2px;
         border:1px solid {CHROME['gridline']}; border-bottom:none;
-        border-top-left-radius:4px; border-top-right-radius:4px; }}
+        border-top-left-radius:{COMPONENT_RADIUS}px;
+        border-top-right-radius:{COMPONENT_RADIUS}px; }}
     QTabBar::tab:selected {{ background:{CHROME['surface']};
         border-bottom:2px solid {CHROME['accent']}; }}
     QHeaderView::section {{ background:{CHROME['header_bg']};
@@ -169,22 +182,24 @@ def _global_stylesheet():
         selection-background-color:{CHROME['select_bg']};
         selection-color:{CHROME['select_fg']}; }}
     QListWidget {{ background:{CHROME['surface']}; color:{CHROME['text']};
-        border:1px solid {CHROME['gridline']}; }}
-    QListWidget::item {{ padding:4px 6px; border-radius:4px; }}
+        border:1px solid {CHROME['gridline']};
+        border-radius:{COMPONENT_RADIUS}px; }}
+    QListWidget::item {{ padding:4px 6px;
+                         border-radius:{COMPONENT_RADIUS}px; }}
     QListWidget::item:selected {{ background:{CHROME['select_bg']};
         color:{CHROME['select_fg']}; }}
-    QProgressBar {{ border:none; border-radius:5px;
+    QProgressBar {{ border:none; border-radius:{COMPONENT_RADIUS}px;
                     background:{CHROME['gridline']}; }}
-    QProgressBar::chunk {{ border-radius:5px;
+    QProgressBar::chunk {{ border-radius:{COMPONENT_RADIUS}px;
         background:qlineargradient(x1:0, y1:0, x2:1, y2:0,
             stop:0 {CHROME['accent_light']}, stop:1 {CHROME['accent']}); }}
     QScrollBar:vertical {{ background:transparent; width:10px; }}
     QScrollBar::handle:vertical {{ background:{CHROME['separator']};
-        border-radius:5px; min-height:24px; }}
+        border-radius:{COMPONENT_RADIUS}px; min-height:24px; }}
     QScrollBar::handle:vertical:hover {{ background:{CHROME['muted']}; }}
     QScrollBar:horizontal {{ background:transparent; height:10px; }}
     QScrollBar::handle:horizontal {{ background:{CHROME['separator']};
-        border-radius:5px; min-width:24px; }}
+        border-radius:{COMPONENT_RADIUS}px; min-width:24px; }}
     QScrollBar::handle:horizontal:hover {{ background:{CHROME['muted']}; }}
     QScrollBar::add-line, QScrollBar::sub-line {{ width:0; height:0; }}
     QScrollBar::add-page, QScrollBar::sub-page {{ background:transparent; }}

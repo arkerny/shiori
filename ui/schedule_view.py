@@ -8,7 +8,8 @@ from PySide6.QtWidgets import (QApplication, QFileDialog, QFrame, QHBoxLayout,
                                QMessageBox, QSizePolicy, QTableWidget,
                                QTableWidgetItem, QVBoxLayout, QWidget)
 
-from config.theme import (CHROME, COURSE_COLORS, SEGMENT_RE, item_sep)
+from config.theme import (CHROME, COMPONENT_RADIUS, COURSE_COLORS,
+                          SEGMENT_RE, item_sep)
 from data.course_loader import load_courses_from_file
 from hdu.killcourse import KillCourseExportError, build_config, save_config
 from hdu.killcourse_launch import KillCourseLaunchError, find_executable
@@ -341,7 +342,8 @@ class ScheduleView(QWidget):
             f"QPushButton {{ background:{CHROME['surface']};"
             f" color:{CHROME['text']};"
             f" border:1px solid {CHROME['separator']};"
-            f" border-radius:6px; padding:4px 12px; font-size:12px; }}"
+            f" border-radius:{COMPONENT_RADIUS}px;"
+            f" padding:4px 12px; font-size:12px; }}"
             f"QPushButton:hover {{ background:{CHROME['header_bg']};"
             f" border-color:{CHROME['accent_light']}; }}"
             f"QPushButton:pressed {{ background:{CHROME['select_bg']}; }}"
@@ -360,7 +362,7 @@ class ScheduleView(QWidget):
             f" x2:0, y2:1, stop:0 {CHROME['launch_hover']},"
             f" stop:1 {CHROME['launch_bg']});"
             f" color:#FFFFFF; border:1px solid {CHROME['launch_dark']};"
-            f" border-radius:13px; padding:3px 18px;"
+            f" border-radius:{COMPONENT_RADIUS}px; padding:3px 18px;"
             f" font-size:12px; font-weight:700; }}"
             f"QPushButton:hover {{ background:{CHROME['launch_hover']}; }}"
             f"QPushButton:pressed {{ background:{CHROME['launch_dark']}; }}"
@@ -725,7 +727,7 @@ class ScheduleView(QWidget):
                 label.setAlignment(Qt.AlignLeft | Qt.AlignTop)
                 label.setStyleSheet(
                     f"QLabel {{ background-color:{_cell_bg(blk)};"
-                    f" border-radius:4px; padding:4px; }}"
+                    f" border-radius:{COMPONENT_RADIUS}px; padding:4px; }}"
                 )
                 label.setToolTip(self._cell_tooltip(blk))
                 table.setCellWidget(row, col, label)

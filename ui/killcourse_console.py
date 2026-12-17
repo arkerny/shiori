@@ -14,7 +14,7 @@ from PySide6.QtGui import QDesktopServices, QFontDatabase, QTextCursor
 from PySide6.QtWidgets import (QDialog, QHBoxLayout, QLabel, QPlainTextEdit,
                                QPushButton, QVBoxLayout)
 
-from config.theme import CHROME
+from config.theme import CHROME, COMPONENT_RADIUS
 
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
 _URL_RE = re.compile(r"https?://[^\s\"'<>]+")
@@ -75,7 +75,7 @@ class KillCourseConsole(QDialog):
         self.log_view.setStyleSheet(
             f"QPlainTextEdit {{ background:{CHROME['text']};"
             f" color:#E8ECF2; border:1px solid {CHROME['separator']};"
-            f" border-radius:6px; padding:8px;"
+            f" border-radius:{COMPONENT_RADIUS}px; padding:8px;"
             f" selection-background-color:{CHROME['select_bg']};"
             f" selection-color:{CHROME['select_fg']}; }}")
         layout.addWidget(self.log_view, 1)
@@ -94,7 +94,7 @@ class KillCourseConsole(QDialog):
             f" x2:0, y2:1, stop:0 {CHROME['launch_hover']},"
             f" stop:1 {CHROME['launch_bg']});"
             f" color:#FFFFFF; border:1px solid {CHROME['launch_dark']};"
-            f" border-radius:14px; padding:4px 18px;"
+            f" border-radius:{COMPONENT_RADIUS}px; padding:4px 18px;"
             f" font-size:12px; font-weight:700; }}"
             f"QPushButton:hover {{ background:{CHROME['launch_hover']}; }}"
             f"QPushButton:pressed {{ background:{CHROME['launch_dark']}; }}"
