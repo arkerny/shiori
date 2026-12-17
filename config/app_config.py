@@ -160,7 +160,7 @@ DEFAULT_CONFIG = {
 # 完整列；DEFAULT_CONFIG 里留空，因为它是缺键回退用的，不该替用户
 # 决定列布局。
 _FIRST_RUN_COURSE_COLUMNS = [
-    {"field": "", "name": "选择", "visible": True, "width": 30},
+    {"field": "", "name": "选择", "visible": True, "width": 40},
     {"field": "xnmc", "name": "学年", "visible": False, "width": 80},
     {"field": "xqmc", "name": "学期", "visible": False, "width": 30},
     {"field": "kch", "name": "课程代码", "visible": False, "width": 110},
@@ -177,7 +177,7 @@ _FIRST_RUN_COURSE_COLUMNS = [
     {"field": "xsmc", "name": "学时类型", "visible": False, "width": 90},
     {"field": "rwzxs", "name": "任务总学时", "visible": False, "width": 80},
     {"field": "qsjsz", "name": "起始结束周", "visible": False, "width": 100},
-    {"field": "kcgsmc", "name": "课程归属", "visible": True, "width": 50},
+    {"field": "kcgsmc", "name": "课程归属", "visible": True, "width": 150},
     {"field": "kclbmc", "name": "课程类别", "visible": False, "width": 50},
     {"field": "kcxzmc", "name": "课程性质", "visible": False, "width": 50},
     {"field": "kklxmc", "name": "开课类型", "visible": False, "width": 50},
