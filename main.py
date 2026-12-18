@@ -54,6 +54,7 @@ from PySide6.QtGui import QCursor, QFontDatabase
 from PySide6.QtWidgets import QApplication, QWidget
 from ui.ax_disable import disable_native_accessibility
 from ui.main_window import MainWindow
+from ui.scrollbars import install_fade_scrollbars
 
 
 def _apply_default_font(app, families):
@@ -136,6 +137,7 @@ def main():
     # 全局主题：Fusion 风格 + 固定调色板 + 全局样式表，不采用任何系统
     # 默认颜色，保证各平台呈现一致（以 macOS 为基准）。须在创建窗口前。
     apply_app_theme(app)
+    install_fade_scrollbars(app)
     # 提示框贴近鼠标（Qt 默认在高 DPI 下离鼠标过远），父对象挂 app 保活
     app.installEventFilter(_TooltipPositioner(app))
     _apply_default_font(app, config.font_families())
