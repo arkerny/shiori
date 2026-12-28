@@ -385,7 +385,7 @@ class ScheduleView(QWidget):
         table.horizontalHeader().setVisible(True)
         table.verticalHeader().setVisible(False)
 
-        # 固定格子大小：节次列窄、每天列固定宽，行高固定
+        # 固定格子大小：节次列窄、每天列固定宽，行高统一（按内容整体抬高）
         table.setColumnCount(1 + len(self._weekdays))
         table.setHorizontalHeaderLabels(
             ["节次"] + [d.replace("星期", "周") for d in self._weekdays])
@@ -474,7 +474,7 @@ class ScheduleView(QWidget):
         )
 
     def _html_height(self, html, width):
-        """富文本在给定宽度下的高度（用于按内容抬高课表行高）。"""
+        """富文本在给定宽度下的高度（用于按内容计算统一课表行高）。"""
         doc = QTextDocument()
         doc.setDefaultFont(self.font())
         doc.setHtml(html)
@@ -697,10 +697,11 @@ class ScheduleView(QWidget):
         for d in range(len(self._weekdays)):
             table.setColumnHidden(d + 1, d not in self._visible_days)
 
-        # 先按完整字体/全部信息测量每格所需高度，抬高跨节次的行高；
-        # 这样同格多门课也能完整显示，无需缩小字体或裁剪内容。
+        # 先按完整字体/全部信息测量每格所需高度，取全表最大值作为统一
+        # 行高；这样同格多门课也能完整显示，且所有节次行高一致，无需
+        # 缩小字体或裁剪内容。
         base_height = table.verticalHeader().defaultSectionSize()
-        row_heights = [base_height] * len(self._period_times)
+        uniform_height = base_height
         for day in self._visible_days:
             col = day + 1
             text_width = max(40, table.columnWidth(col) - 13)
@@ -711,11 +712,9 @@ class ScheduleView(QWidget):
                 # +16 = 标签内边距 + 单元格留白，避免贴边
                 need = self._html_height(self._cell_html(blk), text_width) + 16
                 per_row = max(base_height, -(-int(need) // span))
-                for r in range(blk.start - 1,
-                               min(blk.end, len(row_heights))):
-                    row_heights[r] = max(row_heights[r], per_row)
-        for r, height in enumerate(row_heights):
-            table.setRowHeight(r, height)
+                uniform_height = max(uniform_height, per_row)
+        for r in range(len(self._period_times)):
+            table.setRowHeight(r, uniform_height)
 
         for day in self._visible_days:
             col = day + 1
