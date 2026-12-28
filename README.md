@@ -4,6 +4,8 @@
 
 A simple schedule application for HDU.
 
+仓库：<https://github.com/arkerny/shiori>
+
 PS: 理论上来说任何学校的系统都能接进来，改动 newjw 里面的内容即可（可能还需要重写一下该死的 json 和 hdu 的匹配）
 
 ### V1
@@ -18,31 +20,138 @@ PS: 理论上来说任何学校的系统都能接进来，改动 newjw 里面的
 
 ## 如何运行
 
-目前仅支持从源码运行。
+推荐从源码运行，并使用独立虚拟环境，避免污染系统 Python。
 
-**环境要求**：Python 3.10+（Windows / macOS / Linux 均可）
+### 1. 确认 Python
+
+需要 Python 3.10+（建议 3.12 / 3.13；本项目发布包使用 Python 3.14.6 构建，Nuitka 对 3.14 仍标记为实验性支持）。
 
 ```bash
-# 1. 克隆仓库
-git clone <repo-url>
+python3 --version
+# Windows: py -3 --version
+```
+
+没有 Python 时：
+
+- macOS：`brew install python@3.13`，或从 [python.org](https://www.python.org/downloads/) 安装
+- Windows：从 [python.org](https://www.python.org/downloads/) 安装，安装时勾选 “Add python.exe to PATH”
+- Debian / Ubuntu：`sudo apt install python3 python3-venv`
+
+### 2. 克隆并创建虚拟环境
+
+macOS / Linux：
+
+```bash
+git clone https://github.com/arkerny/shiori.git
 cd shiori
-
-# 2. 安装依赖
-pip install -r requirements.txt
-
-# 3. 启动
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install --upgrade pip
+python -m pip install -r requirements.txt
 python main.py
 ```
 
-首次启动时会自动在 `~/.shiori/` 下生成 `config.json`（数据目录，课程缓存与日志也存放在这里）。打开设置对话框填入教务系统账号（newjw 或 cas，newjw 优先，失败自动换 cas）以及学年学期后即可开始使用。
+Windows（PowerShell）：
+
+```powershell
+git clone https://github.com/arkerny/shiori.git
+cd shiori
+py -3 -m venv .venv
+.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+python -m pip install -r requirements.txt
+python main.py
+```
+
+> PowerShell 若提示禁止运行脚本，可改用 `.venv\Scripts\activate.bat`（cmd），或临时执行 `Set-ExecutionPolicy -Scope Process Bypass`。
+
+确认当前 Python 来自虚拟环境：
+
+```bash
+python -c "import sys; print(sys.executable)"
+# 应输出 .../shiori/.venv/...
+```
+
+首次启动会在 `~/.shiori/` 生成 `config.json`（课程缓存与日志也在这里）。在设置中填入教务系统账号（newjw 或 cas，newjw 优先，失败自动换 cas）和学年学期后即可使用。
 
 ### Linux 的 fcitx 中文输入问题
 
-``` sh
+```bash
 sudo apt install fcitx5-frontend-qt6
 ```
 
-查到可以这样解决，可以尝试下，主包没有长期使用的 Linux 桌面环境
+查到可以这样解决，可以尝试下，主包没有长期使用的 Linux 桌面环境。
+
+## 自行打包
+
+打包使用 PySide6 自带的 `pyside6-deploy`（底层为 Nuitka），配置在 `pysidedeploy.spec`。
+
+### 1. 准备
+
+在已激活的 `.venv` 中安装打包工具：
+
+```bash
+python -m pip install Nuitka==4.1.3
+python -m pip show PySide6 Nuitka
+```
+
+还需要 C 编译器：
+
+- macOS：`xcode-select --install`
+- Windows：安装 Visual Studio Build Tools（勾选“使用 C++ 的桌面开发”）
+- Debian / Ubuntu：`sudo apt install build-essential`
+
+### 2. 修改 spec 中的本机路径
+
+`pysidedeploy.spec` 里的 `python_path` 和 `icon` 是作者本机的绝对路径，需要改成你的路径：
+
+```ini
+[python]
+python_path = /path/to/shiori/.venv/bin/python
+
+[app]
+icon = /path/to/shiori/.venv/lib/python3.14/site-packages/PySide6/scripts/deploy_lib/pyside_icon.icns
+```
+
+- `python_path` 填 `python -c "import sys; print(sys.executable)"` 的输出；Windows 为 `.venv\Scripts\python.exe`。
+- `icon` 是 macOS 图标路径，示例中的 `python3.14` 按你的实际版本替换；Windows / Linux 可删除该行使用默认图标。
+- `extra_args` 中的 `--include-package-data=pypinyin`、`--include-package-data=certifi` 不要删除，否则运行期读不到拼音字典和证书。
+- spec 当前按 macOS 配置；Windows / Linux 如遇 `--macos-app-name` / `--macos-app-version` 报错，删除这两个参数。
+
+### 3. 构建
+
+在项目根目录、已激活 `.venv` 的情况下执行：
+
+```bash
+pyside6-deploy -c pysidedeploy.spec -f
+```
+
+- `-c` 指定配置，`-f` 强制重新构建；首次构建需要几分钟。
+- macOS 产物为项目根目录下的 `Shiori.app`（pyside6-deploy 在 macOS 上强制 standalone app bundle，`mode = onefile` 只对 Windows / Linux 生效）。
+- Windows / Linux 产物为项目根目录下的 `Shiori.exe` / `Shiori`（onefile）。
+- 构建后 `pysidedeploy.spec` 可能被工具改写，建议先备份。
+- `Shiori.app`、`release/` 等已在 `.gitignore` 中，不要提交构建产物。
+
+### 4. 生成 DMG / ZIP（macOS，可选）
+
+`pyside6-deploy` 只生成 `Shiori.app`；如需与 release 一致的安装包，可自行封装：
+
+```bash
+mkdir -p .dmg-stage
+ditto Shiori.app .dmg-stage/Shiori.app
+ln -s /Applications .dmg-stage/Applications
+# 可选：cp 安装说明.txt .dmg-stage/安装说明.txt
+hdiutil create -volname "Shiori 1.0.0" -srcfolder .dmg-stage \
+  -ov -format UDZO Shiori-1.0.0-macos-arm64.dmg
+
+mkdir -p .zip-stage/Shiori-1.0.0
+ditto Shiori.app .zip-stage/Shiori-1.0.0/Shiori.app
+ditto -c -k --sequesterRsrc --keepParent .zip-stage/Shiori-1.0.0 \
+  Shiori-1.0.0-macos-arm64.zip
+```
+
+- `安装说明.txt` 可按需放入；没有就跳过该行。
+- macOS 产物为 ad-hoc 签名、未公证；首次打开可能需要在“系统设置 → 隐私与安全性”中允许。
 
 ## 如何使用
 
