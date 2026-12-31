@@ -1,11 +1,12 @@
 import logging
+from contextlib import contextmanager
 
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLineEdit,
                                QTableWidget, QHeaderView,
                                QTableWidgetItem, QAbstractItemView,
                                QMenu, QApplication, QStyledItemDelegate,
                                QStyle, QStyleOptionViewItem, QStyleOptionButton)
-from PySide6.QtCore import Qt, Signal, QThread, QObject, QTimer, QRect
+from PySide6.QtCore import Qt, Signal, QThread, QObject, QSignalBlocker, QTimer, QRect
 from PySide6.QtGui import QAction, QShortcut, QKeySequence
 
 from config.app_config import AppConfig
@@ -322,27 +323,36 @@ class CourseView(QWidget):
             self.filtered_data = selected + others
         self._populate_rows(columns)
 
+    @contextmanager
+    def _batch_cell_changes(self, first, last, left, right):
+        #行列增删必须正常通知视图。仅合并单元格更新，避免 macOS 为每格重建整张辅助功能表。
+        model = self.table.model()
+        with QSignalBlocker(self.table):
+            with QSignalBlocker(model):
+                yield
+            if first <= last and left <= right:
+                model.dataChanged.emit(model.index(first, left), model.index(last, right), [])
+
     def _populate_rows(self, columns):
         """按给定列定义从 filtered_data 填充表格行。"""
         data = self.filtered_data
-        self.table.blockSignals(True)
         self.table.setRowCount(len(data))
-        for row, course in enumerate(data):
-            is_selected = self._key(course) in self.selected_keys
-            for col, col_def in enumerate(columns):
-                name = col_def.get("name", "")
-                field = col_def.get("field", "")
-                if name == "选择" or not field:
-                    item = QTableWidgetItem()
-                    item.setFlags(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled | Qt.ItemIsSelectable)
-                    item.setCheckState(Qt.Checked if is_selected else Qt.Unchecked)
-                    item.setData(Qt.UserRole, course)  # 记录该行课程，供勾选时取回
-                    item.setToolTip(self._key(course))
-                else:
-                    item = QTableWidgetItem(str(course.get(field, "")))
-                    item.setToolTip(item.text())
-                self.table.setItem(row, col, item)
-        self.table.blockSignals(False)
+        with self._batch_cell_changes(0, len(data) - 1, 0, len(columns) - 1):
+            for row, course in enumerate(data):
+                is_selected = self._key(course) in self.selected_keys
+                for col, col_def in enumerate(columns):
+                    name = col_def.get("name", "")
+                    field = col_def.get("field", "")
+                    if name == "选择" or not field:
+                        item = QTableWidgetItem()
+                        item.setFlags(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled | Qt.ItemIsSelectable)
+                        item.setCheckState(Qt.Checked if is_selected else Qt.Unchecked)
+                        item.setData(Qt.UserRole, course)  # 记录该行课程，供勾选时取回
+                        item.setToolTip(self._key(course))
+                    else:
+                        item = QTableWidgetItem(str(course.get(field, "")))
+                        item.setToolTip(item.text())
+                    self.table.setItem(row, col, item)
         # 搜索过滤不改变已选集合，此处不再发 selection_changed，
         # 避免每次按键都重建整张课表造成卡顿。仅在勾选/取消与初次加载时发。
 
@@ -389,11 +399,10 @@ class CourseView(QWidget):
         checked = sum(1 for it in items if it and it.checkState() == Qt.Checked)
         new_state = Qt.Unchecked if checked * 2 >= len(items) else Qt.Checked
 
-        self.table.blockSignals(True)
-        for it in items:
-            if it:
-                it.setCheckState(new_state)
-        self.table.blockSignals(False)
+        with self._batch_cell_changes(rows[0], rows[-1], check_col, check_col):
+            for it in items:
+                if it:
+                    it.setCheckState(new_state)
 
         # 同步 selected_courses / selected_keys，并统一持久化与发信号
         for r in rows:
@@ -516,17 +525,14 @@ class CourseView(QWidget):
         if check_col < 0:
             self.refresh()
             return
-        self.table.blockSignals(True)
-        try:
-            rows = min(self.table.rowCount(), len(self.filtered_data))
+        rows = min(self.table.rowCount(), len(self.filtered_data))
+        with self._batch_cell_changes(0, rows - 1, check_col, check_col):
             for row in range(rows):
                 item = self.table.item(row, check_col)
                 if item is None:
                     continue
                 checked = self._key(self.filtered_data[row]) in self.selected_keys
                 item.setCheckState(Qt.Checked if checked else Qt.Unchecked)
-        finally:
-            self.table.blockSignals(False)
 
     # ---- 复制 / 右键菜单 ----
 
