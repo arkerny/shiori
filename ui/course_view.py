@@ -327,6 +327,9 @@ class CourseView(QWidget):
         data = self.filtered_data
         self.table.blockSignals(True)
         self.table.setRowCount(len(data))
+        #保留行数变化通知，合并单元格更新，避免 macOS 为每格重建辅助功能表。
+        model = self.table.model()
+        blocked = model.blockSignals(True)
         for row, course in enumerate(data):
             is_selected = self._key(course) in self.selected_keys
             for col, col_def in enumerate(columns):
@@ -342,6 +345,9 @@ class CourseView(QWidget):
                     item = QTableWidgetItem(str(course.get(field, "")))
                     item.setToolTip(item.text())
                 self.table.setItem(row, col, item)
+        model.blockSignals(blocked)
+        if data and columns:
+            model.dataChanged.emit(model.index(0, 0), model.index(len(data) - 1, len(columns) - 1), [])
         self.table.blockSignals(False)
         # 搜索过滤不改变已选集合，此处不再发 selection_changed，
         # 避免每次按键都重建整张课表造成卡顿。仅在勾选/取消与初次加载时发。
